@@ -155,6 +155,14 @@ class FakeSupabase:
             for p in (r['audio_path'], r['cover_path']):
                 self.objects.pop((BUCKET, p), None)
             return 200, {}
+        if path == '/__control/put_object':            # đặt / xóa một file trong thư mục của tài khoản
+            uid = self.users[data['email']]['id']
+            key = (BUCKET, f"{uid}/{data['path']}")
+            if data.get('data') is None:
+                self.objects.pop(key, None)
+            else:
+                self.objects[key] = (b64(data['data']), data.get('mime', 'image/jpeg'))
+            return 200, {'path': key[1]}
         if path == '/__control/expire_tokens':        # máy chủ coi mọi token hiện tại là hết hạn
             self.tokens = {k: (v[0], 0) for k, v in self.tokens.items()}
             return 200, {}

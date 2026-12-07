@@ -158,6 +158,101 @@ test('[app] mở lại app: giữ thư viện và danh sách chờ', async () =>
   ok(!w.document.querySelector('#mini').classList.contains('hidden'), 'mini player phải hiện');
 });
 
+test('[app] tách tên nhiều nghệ sĩ giống hệt tools/tra_cuu.py', () => {
+  const sp = a => w.splitArtists(a).join('|');
+  eq(sp('Sān-Z, HOYO-MiX & Jane Huang'), 'Sān-Z|HOYO-MiX|Jane Huang');
+  eq(sp('HOYO-MiX & Sān-Z'), 'HOYO-MiX|Sān-Z');
+  eq(sp('Đen feat. MIN x Vũ'), 'Đen|MIN|Vũ');
+  eq(sp('Sơn Tùng M-TP và Snoop Dogg'), 'Sơn Tùng M-TP|Snoop Dogg');
+  eq(sp('AC/DC'), 'AC/DC'); eq(sp('Lil Nas X'), 'Lil Nas X');
+  eq(sp('A / B; a'), 'A|B', 'bỏ trùng không phân biệt hoa thường');
+  eq(sp(''), '');
+});
+
+const pngFile = (wd, ht, name = 'anh.png') => new Promise(res => {
+  const c = document.createElement('canvas'); c.width = wd; c.height = ht;
+  const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, wd, ht);
+  c.toBlob(b => res(new File([b], name, { type: 'image/png' })), 'image/png');
+});
+const decodeSize = blob => new Promise((res, rej) => {
+  const i = new Image(); i.onload = () => res([i.naturalWidth, i.naturalHeight]); i.onerror = rej; i.src = URL.createObjectURL(blob);
+});
+const pl4 = { id: 'pl-anh', name: 'Playlist ảnh ghép', trackIds: [], createdAt: Date.now() };
+
+test('[app] playlist nghệ sĩ: tách tên ghép, gom bài từng nghệ sĩ', async () => {
+  const mk = (title, artist, album) => F.file(F.m4a({ title, artist, album, art: F.PNG }), title + '.m4a', 'audio/mp4');
+  await w.importFiles([mk('Bài 1', 'Sān-Z & HOYO-MiX', 'A1'), mk('Bài 2', 'HOYO-MiX & Sān-Z', 'A2'),
+    mk('Bài 3', 'Sān-Z, HOYO-MiX & Jane Huang', 'A3'), mk('Bài 4', 'HOYO-MiX', 'A4'), mk('Bài 5', 'hoyo-mix', 'A4')]);
+  const by = Object.fromEntries(S().tracks.map(t => [t.title, t.id]));
+  ok(['Bài 1', 'Bài 2', 'Bài 3', 'Bài 4', 'Bài 5'].every(t => by[t]), 'thiếu bài đã nhập');
+  const ap = w.eval('artistPlaylists')().map(a => `${a.name}:${a.ids.length}`);
+  eq(ap.join(), 'HOYO-MiX:5,Sān-Z:3', 'playlist nghệ sĩ (từ 2 bài, nhiều bài trước, gộp hoa thường)');
+  ok(w.artistsList().some(a => a.name === 'Jane Huang' && a.ids.length === 1), 'nghệ sĩ 1 bài vẫn có trong danh sách Nghệ sĩ');
+  eq(w.findArtist('hoyo-mix').ids.length, 5, 'mở playlist nghệ sĩ không phân biệt hoa thường');
+  S().lib = 'playlists'; w.setTab('library');
+  ok(view().textContent.includes('Playlist nghệ sĩ') && view().textContent.includes('HOYO-MiX'), 'Thư viện → Playlist phải có playlist nghệ sĩ');
+  w.go({ v: 'artist', a: 'Sān-Z' });
+  eq(view().querySelectorAll('.row[data-id]').length, 3, 'playlist Sān-Z');
+  ok(view().querySelector('[data-act="arMenu"]'), 'thiếu menu đổi ảnh playlist nghệ sĩ');
+  w.setTab('home');
+  ok(view().textContent.includes('Playlist nghệ sĩ'), 'trang chủ phải có playlist nghệ sĩ');
+  pl4.trackIds = ['Bài 1', 'Bài 2', 'Bài 3', 'Bài 4', 'Bài 5'].map(t => by[t]);
+});
+
+test('[app] ảnh bìa mặc định: ghép 4 bài gần nhất (mỗi album một ảnh)', async () => {
+  const el = html => { const d = w.document.createElement('div'); d.innerHTML = html; return d.firstElementChild; };
+  const p = { ...pl4, trackIds: pl4.trackIds.slice(0, 3) };
+  ok(!el(w.playlistCover(p)).classList.contains('mosaic'), 'chưa đủ 4 ảnh thì không ghép');
+  p.trackIds = pl4.trackIds.slice(1);           // 4 bài nhưng Bài 4 và Bài 5 cùng album: chỉ 3 ảnh khác nhau
+  ok(!el(w.playlistCover(p)).classList.contains('mosaic'), 'hai bài cùng album không được tính hai ảnh');
+  p.trackIds = pl4.trackIds.slice();
+  let c = el(w.playlistCover(p, 'lg'));
+  ok(c.classList.contains('mosaic') && c.classList.contains('lg'), 'phải ghép ảnh');
+  eq(c.children.length, 4, 'ảnh ghép phải có 4 ô');
+  c = el(w.artistCover(w.findArtist('Sān-Z')));
+  ok(!c.classList.contains('mosaic') && c.classList.contains('round'), 'nghệ sĩ 3 bài: một ảnh tròn');
+  ok(el(w.artistCover(w.findArtist('HOYO-MiX'))).classList.contains('mosaic'), 'nghệ sĩ 5 bài (4 album): ảnh ghép');
+  await w.eval('dbPut')('playlists', pl4); S().playlists.push(pl4);
+  w.go({ v: 'playlist', a: pl4.id });
+  await until(() => view().querySelector('.dhead .cover.mosaic img'), 3000, 'trang playlist phải hiện ảnh ghép');
+});
+
+test('[app] đổi ảnh bìa playlist và playlist nghệ sĩ, quay lại ảnh mặc định', async () => {
+  const key = 'cu:pl:' + pl4.id;
+  await w.setCover(key, await pngFile(300, 120));
+  ok(S().artIds.has(key), 'chưa lưu ảnh');
+  const b = await dbGet('art', key);
+  eq(b.type, 'image/jpeg');
+  eq((await decodeSize(b)).join('x'), '120x120', 'ảnh phải được cắt vuông');
+  ok(!w.playlistCover(pl4).includes('mosaic'), 'ảnh tự chọn phải thay ảnh ghép');
+  await w.setCover(key, await pngFile(1500, 1500));
+  eq((await decodeSize(await dbGet('art', key))).join('x'), '600x600', 'ảnh lớn phải thu nhỏ còn 600x600');
+  await w.setCover(key, new File([F.enc8('không phải ảnh')], 'x.png', { type: 'image/png' }));
+  ok(w.document.querySelector('#toast').textContent.includes('Không đọc được ảnh'), 'ảnh hỏng phải báo lỗi');
+  ok(S().artIds.has(key), 'ảnh hỏng không được xóa ảnh đang dùng');
+  await w.clearCover(key);
+  ok(!S().artIds.has(key) && (await dbGet('art', key)) === undefined, 'chưa xóa ảnh tự chọn');
+  ok(w.playlistCover(pl4).includes('mosaic'), 'phải quay lại ảnh ghép');
+
+  const ar = 'cu:ar:' + w.findArtist('HOYO-MiX').key;
+  await w.setCover(ar, await pngFile(50, 50));
+  ok(!w.artistCover(w.findArtist('HOYO-MiX')).includes('mosaic'), 'ảnh tự chọn cho playlist nghệ sĩ');
+  await w.clearCover(ar, true);
+});
+
+test('[app] xóa playlist: xóa luôn ảnh bìa tự chọn', async () => {
+  const key = 'cu:pl:' + pl4.id;
+  await w.setCover(key, await pngFile(40, 40));
+  w.go({ v: 'playlist', a: pl4.id });
+  w.playlistMenu(pl4);
+  const del = [...w.document.querySelectorAll('#overlay .it')].find(b => b.textContent.includes('Xóa playlist'));
+  ok(del, 'thiếu nút xóa playlist'); del.click();
+  await confirmNext();
+  await until(() => !S().playlists.includes(pl4));
+  await until(async () => (await dbGet('art', key)) === undefined, 2000, 'còn ảnh bìa của playlist đã xóa');
+  ok(!S().artIds.has(key));
+});
+
 test('[app] không có lỗi JavaScript nào trong suốt quá trình', () => {
   eq(appErrors.length, 0, appErrors.join('\n'));
 });

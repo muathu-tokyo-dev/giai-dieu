@@ -245,6 +245,70 @@ test('[cloud] mở lại app: vẫn đăng nhập, đồng bộ tự chạy', as
   await until(() => S().tracks.some(t => t.title === 'Bài mới khi app đóng'), 4000, 'không tự đồng bộ khi mở app');
 });
 
+const b64url = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const artistPath = (name, v = 'aaaaaaaaaaaa') => `artists/${b64url(name)}.${v}.jpg`;
+
+test('[cloud] ảnh nghệ sĩ: đồng bộ từ Supabase, tên ghép là một nhóm thì không tách', async () => {
+  for (const [t, a] of [['Nhóm 1', 'Earth, Wind & Fire'], ['Nhóm 2', 'Earth, Wind & Fire'], ['Hợp tác 1', 'Sān-Z & Ca Sĩ Mây'], ['Hợp tác 2', 'Ca Sĩ Mây']]) {
+    const r = await ctl('add_track', { email: C.email, row: { title: t, artist: a, sha256: 'ar-' + t }, audio: b64(F.mp3Frames(30)) });
+    ids[t] = r.id;
+  }
+  await ctl('put_object', { email: C.email, path: artistPath('Ca Sĩ Mây'), data: b64(F.PNG) });
+  await ctl('put_object', { email: C.email, path: artistPath('Earth, Wind & Fire'), data: b64(F.PNG) });
+  await ctl('put_object', { email: C.email, path: 'artists/khong-phai-anh-nghe-si.txt', data: b64(F.PNG) });
+  await w.syncCloud();
+  const k = w.eval('akey')('Ca Sĩ Mây');
+  ok(S().artistImg.has(k), 'chưa có ảnh nghệ sĩ: ' + [...S().artistImg.keys()]);
+  eq(S().artistImg.size, 2, 'file không đúng dạng phải bị bỏ qua');
+  ok(S().artIds.has('ar:' + k), 'chưa tải ảnh nghệ sĩ về máy');
+  eq((await dbGet('art', 'ar:' + k)).size, F.PNG.length);
+  eq(w.artistsOf(S().byId.get(ids['Nhóm 1'])).join('|'), 'Earth, Wind & Fire', 'nhóm có ảnh trên Supabase: không tách tên');
+  eq(w.artistsOf(S().byId.get(ids['Hợp tác 1'])).join('|'), 'Sān-Z|Ca Sĩ Mây');
+  const c = w.artistCover(w.findArtist('ca sĩ mây'));
+  ok(c.includes('data-art="ar:' + k + '"') || c.includes('<img'), 'playlist nghệ sĩ phải dùng ảnh nghệ sĩ: ' + c);
+  ok(w.eval('artistPlaylists')().some(a => a.name === 'Earth, Wind & Fire' && a.ids.length === 2), 'playlist của nhóm');
+
+  // Mở lại app: vẫn nhớ ảnh, không tải lại
+  const n = (await fakeState()).log.filter(l => l.includes('/artists/') && l.startsWith('GET')).length;
+  await w.syncCloud();
+  eq((await fakeState()).log.filter(l => l.includes('/artists/') && l.startsWith('GET')).length, n, 'không được tải lại ảnh không đổi');
+
+  // Ảnh mới (đường dẫn mới) thay ảnh cũ; ảnh bị xóa trên Supabase thì xóa trên máy
+  await ctl('put_object', { email: C.email, path: artistPath('Ca Sĩ Mây'), data: null });
+  const big = new Uint8Array([...F.PNG, 0, 0, 0]);
+  await ctl('put_object', { email: C.email, path: artistPath('Ca Sĩ Mây', 'bbbbbbbbbbbb'), data: b64(big) });
+  await ctl('put_object', { email: C.email, path: artistPath('Earth, Wind & Fire'), data: null });
+  await w.syncCloud();
+  eq((await dbGet('art', 'ar:' + k)).size, big.length, 'chưa đổi sang ảnh mới');
+  const e = w.eval('akey')('Earth, Wind & Fire');
+  ok(!S().artistImg.has(e) && !S().artIds.has('ar:' + e) && (await dbGet('art', 'ar:' + e)) === undefined, 'còn ảnh đã bị xóa trên Supabase');
+  eq(w.artistsOf(S().byId.get(ids['Nhóm 1'])).join('|'), 'Earth|Wind|Fire', 'không còn ảnh nhóm: tách như bình thường');
+});
+
+test('[cloud] xóa vĩnh viễn bài từ máy tính ngay trong app', async () => {
+  const id = ids['Hợp tác 2'];
+  await w.downloadOne(id);
+  const t = S().byId.get(id), paths = [t.cloud.audio];
+  ok((await fakeState()).objects.some(o => paths.some(p => o === p)), 'file chưa có trên kho');
+  const p = w.deleteCloudTrack(id); await confirmNext(); await p;
+  const st = await fakeState();
+  ok(!st.rows.some(r => r.id === id), 'dòng trên Supabase chưa bị xóa');
+  ok(!st.objects.some(o => paths.includes(o)), 'file nhạc trên kho chưa bị xóa');
+  ok(!S().byId.has(id) && !S().have.has(id), 'bài vẫn còn trên iPhone');
+  eq(await w.eval('dbGet')('blobs', id), undefined);
+  eq((await w.syncCloud()).added, 0, 'đồng bộ lại không được thêm lại bài đã xóa');
+});
+
+test('[cloud] xóa bài từ máy tính bị lỗi mạng: giữ nguyên bài', async () => {
+  const id = ids['Hợp tác 1'];
+  await ctl('set', { fail_all: true });
+  try { const p = w.deleteCloudTrack(id); await confirmNext(); await p; }
+  finally { await ctl('set', { fail_all: false }); }
+  ok(S().byId.has(id), 'bài bị xóa trên máy dù Supabase lỗi');
+  ok((await fakeState()).rows.some(r => r.id === id));
+  ok(w.document.querySelector('#toast').textContent.includes('Không xóa được'));
+});
+
 test('[cloud] đăng xuất: gỡ bài từ máy tính, giữ nhạc nhập bằng +', async () => {
   const p = w.logout();
   await confirmNext(); await p;
@@ -254,6 +318,9 @@ test('[cloud] đăng xuất: gỡ bài từ máy tính, giữ nhạc nhập bằ
   eq(local().join(), localBefore.join(), 'nhạc nhập bằng + bị mất');
   const keys = await w.eval('dbKeys')('blobs');
   ok(keys.every(k => localBefore.includes(k)), 'còn file nhạc của bài từ máy tính');
+  eq(S().artistImg.size, 0, 'còn danh sách ảnh nghệ sĩ');
+  ok((await w.eval('dbKeys')('art')).every(k => !String(k).startsWith('ar:')), 'còn ảnh nghệ sĩ trên máy');
+  eq(w.localStorage.getItem('gd_artists'), null);
 });
 
 test('[cloud] không có lỗi JavaScript nào', () => {

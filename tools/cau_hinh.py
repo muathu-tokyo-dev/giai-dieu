@@ -44,3 +44,18 @@ def library_dir(env_file=ENV_FILE):
 
 def lookup_enabled(env_file=ENV_FILE):
     return settings(env_file).get('TRA_CUU', '').strip().lower() not in ('khong', 'không', '0', 'no', 'off', 'false')
+
+
+def library_file(env_file=ENV_FILE):
+    """Danh sách nghệ sĩ của thư viện trên Supabase (tai_len.py ghi sau mỗi lần chạy), để gan_anh_bia.py đoán
+    nghệ sĩ cho bài mới kể cả khi thư mục nhạc chỉ còn vài bài (bạn đã xóa nhạc cũ sau khi tải lên).
+    Nằm cạnh file .env, trong thư mục .cache (không đưa lên GitHub)."""
+    return Path(env_file).resolve().parent / '.cache' / 'thu-vien.json'
+
+
+def library_artists(env_file=ENV_FILE):
+    import json
+    try:
+        return [a for a in json.loads(library_file(env_file).read_text(encoding='utf-8')).get('artists', []) if a]
+    except (OSError, ValueError, AttributeError):
+        return []

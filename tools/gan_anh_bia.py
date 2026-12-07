@@ -311,6 +311,7 @@ def main(argv=None, lookup=None):
     # Nếu phần lớn các bài trong CÙNG thư mục thuộc một nghệ sĩ (ví dụ một album / một nhóm), và trong các
     # lựa chọn của bài không chắc có đúng một lựa chọn của nghệ sĩ đó, thì chọn lựa chọn đó.
     by_dir = {}
+    library_sets = [tra_cuu.artist_names(a) for a in cau_hinh.library_artists(args.env_file)]
     for p in plan:
         h = p['hit']
         name = p['known'] or (h.get('artist') if h and h.get('status') == 'ok' else '')
@@ -318,21 +319,23 @@ def main(argv=None, lookup=None):
             by_dir.setdefault(p['song'].parent, []).append(tra_cuu.artist_names(name))
     for p in plan:
         h = p['hit']
-        if p['known'] or not h or h.get('status') != 'ambiguous' or h.get('how') == 'thư mục':
+        if p['known'] or not h or h.get('status') != 'ambiguous':
             continue
-        sets = by_dir.get(p['song'].parent, [])
-        counts = {}
-        for names in sets:
-            for n in names:
-                counts[n] = counts.get(n, 0) + 1
-        dominant = {n for n, c in counts.items() if c >= 3 and c >= 0.5 * len(sets)}
-        picks = [c for c in h.get('choices', []) if tra_cuu.artist_names(c['artist']) & dominant]
-        if dominant and len({tra_cuu.norm(c['artist']) for c in picks}) == 1:
-            c = picks[0]
-            p['hit'] = {'query': h['query'], 'status': 'ok', 'artist': c['artist'], 'album': c.get('album', ''),
-                        'art': c.get('art'), 'src': c.get('src', '?'), 'matched': c.get('title', ''), 'how': 'thư mục',
-                        'choices': h.get('choices', [])}
-            cache[p['relkey']] = p['hit']; cache_dirty = True
+        # 1) các bài cùng thư mục; 2) nếu không đủ: nghệ sĩ trong thư viện trên Supabase (bạn đã xóa nhạc cũ trên máy)
+        for how, sets, share in (('thư mục', by_dir.get(p['song'].parent, []), 0.5), ('thư viện', library_sets, 0)):
+            counts = {}
+            for names in sets:
+                for n in names:
+                    counts[n] = counts.get(n, 0) + 1
+            dominant = {n for n, c in counts.items() if c >= 3 and c >= share * len(sets)}
+            picks = [c for c in h.get('choices', []) if tra_cuu.artist_names(c['artist']) & dominant]
+            if dominant and len({tra_cuu.norm(c['artist']) for c in picks}) == 1:
+                c = picks[0]
+                p['hit'] = {'query': h['query'], 'status': 'ok', 'artist': c['artist'], 'album': c.get('album', ''),
+                            'art': c.get('art'), 'src': c.get('src', '?'), 'matched': c.get('title', ''), 'how': how,
+                            'choices': h.get('choices', [])}
+                cache[p['relkey']] = p['hit']; cache_dirty = True
+                break
 
     # ---- Bước 3: gắn thẻ, tải ảnh bìa còn thiếu, ghi file kết quả ----
     for p in plan:
@@ -341,7 +344,8 @@ def main(argv=None, lookup=None):
         if hit and hit.get('status') == 'ok':
             if not p['known'] and hit.get('artist'):
                 artist = hit['artist']
-                how = 'đoán theo các bài cùng thư mục' if hit.get('how') == 'thư mục' else f"nguồn: {hit.get('src', '?')}"
+                how = {'thư mục': 'đoán theo các bài cùng thư mục', 'thư viện': 'đoán theo nghệ sĩ trong thư viện của bạn'}.get(
+                    hit.get('how'), f"nguồn: {hit.get('src', '?')}")
                 found.append((rel, f"{hit['artist']} ({how})"))
             if not existing['album'] and hit.get('album'):
                 album = hit['album']

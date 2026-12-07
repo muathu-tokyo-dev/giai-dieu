@@ -9,3 +9,4 @@ music-library/
 __pycache__/
 *.pyc
 *.tmp
+.cache/

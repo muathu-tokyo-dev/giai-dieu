@@ -126,6 +126,36 @@ const Cloud = (() => {
     await call('PATCH', `/rest/v1/tracks?id=eq.${encodeURIComponent(id)}`, { body: fields, headers: { Prefer: 'return=minimal' } });
   }
 
+  // Xóa hẳn một bài: dòng trong bảng trước (app không bao giờ thấy bài mất file), rồi tới file trên kho.
+  async function deleteTrack(id, paths) {
+    await call('DELETE', `/rest/v1/tracks?id=eq.${encodeURIComponent(id)}`, { headers: { Prefer: 'return=minimal' } });
+    const ps = paths.filter(Boolean);
+    if (ps.length) {
+      try { await call('DELETE', `/storage/v1/object/${cfg.bucket}`, { body: { prefixes: ps } }); }
+      catch (e) { /* file còn sót chỉ tốn chỗ, bài đã bị xóa */ }
+    }
+  }
+
+  // Ảnh nghệ sĩ do tools/tai_len.py tải lên: <tài khoản>/artists/<tên nghệ sĩ dạng base64url>.<mã băm>.jpg
+  function artistFromObject(f) {
+    const p = String(f || '').split('.');
+    if (p.length !== 3 || p[2] !== 'jpg' || !p[0]) return null;
+    try {
+      const b = atob(p[0].replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - p[0].length % 4) % 4));
+      return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(b, c => c.charCodeAt(0))) || null;
+    } catch (e) { return null; }
+  }
+  async function listArtistImages() {
+    const uid = session && session.user && session.user.id;
+    if (!uid) return [];
+    const folder = `${uid}/artists/`, out = [], page = 1000;
+    for (let off = 0; ; off += page) {
+      const batch = await call('POST', `/storage/v1/object/list/${cfg.bucket}`, { body: { prefix: folder, limit: page, offset: off } });
+      for (const o of batch || []) { const name = artistFromObject(o.name); if (name) out.push({ name, path: folder + o.name }); }
+      if (!batch || batch.length < page) return out;
+    }
+  }
+
   const objectPath = p => p.split('/').map(encodeURIComponent).join('/');
 
   // Tải một file trong kho riêng tư. onProgress(đã tải, tổng) để hiện phần trăm.
@@ -145,7 +175,7 @@ const Cloud = (() => {
   }
 
   return {
-    init, login, logout, listTracks, updateTrack, download, CloudError,
+    init, login, logout, listTracks, updateTrack, deleteTrack, listArtistImages, artistFromObject, download, CloudError,
     get ready() { return !!cfg; },
     get user() { return session && session.user; },
     get loggedIn() { return !!session; },

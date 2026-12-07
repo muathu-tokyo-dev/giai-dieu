@@ -9,7 +9,10 @@ Với mỗi file nhạc, script đọc tên bài / nghệ sĩ / album / thời l
   - bài đã có và file không đổi: bỏ qua (so bằng mã băm SHA-256, nên chạy lại bao nhiêu lần cũng được);
   - bài đã có nhưng file đã sửa (ví dụ gắn ảnh mới): tải bản mới lên một đường dẫn MỚI rồi cập nhật,
     giữ nguyên mã bài, xóa bản cũ (không ghi đè, để CDN của Supabase không trả về bản cũ);
-  - bài có trên Supabase nhưng đã bị xóa khỏi thư mục: chỉ báo lại; thêm --prune để xóa luôn trên Supabase.
+  - bài có trên Supabase nhưng không có trong thư mục: chỉ báo lại (bạn có thể xóa nhạc trên máy sau khi tải lên);
+    thêm --prune để xóa luôn trên Supabase (script sẽ hỏi lại trước khi xóa).
+  - ảnh nghệ sĩ: với mỗi nghệ sĩ trong thư viện, tìm ảnh đại diện trên Deezer (chỉ gửi đi TÊN nghệ sĩ) và tải lên
+    <mã tài khoản>/artists/… để app làm ảnh cho playlist của nghệ sĩ. Tắt bằng TRA_CUU=khong trong .env.
 
 Đăng nhập bằng TÀI KHOẢN CỦA BẠN (email + mật khẩu), không dùng khóa bí mật, nên script chỉ đọc / ghi được
 nhạc của chính bạn. Email và mật khẩu đặt trong file .env (đã nằm trong .gitignore):
@@ -20,9 +23,9 @@ Cần thư viện:   py -m pip install mutagen pillow
 Cách dùng:
     py tools/tai_len.py               # tải lên
     py tools/tai_len.py --dry-run     # chỉ xem sẽ làm gì, không thay đổi gì trên Supabase
-    py tools/tai_len.py --prune       # xóa trên Supabase những bài không còn trong thư mục
+    py tools/tai_len.py --prune       # xóa trên Supabase những bài không còn trong thư mục (hỏi lại trước khi xóa)
 """
-import argparse, getpass, hashlib, io, json, os, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request, uuid
+import argparse, base64, getpass, hashlib, io, json, os, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request, uuid
 from pathlib import Path
 
 try:
@@ -35,7 +38,9 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gan_anh_bia import is_fragmented, parse_name  # noqa: E402  (cùng cách đọc tên file "Nghệ sĩ - Tên bài")
-from cau_hinh import ENV_FILE, library_dir, load_env  # noqa: E402,F401  (load_env: kiem_tra_supabase.py dùng)
+import cau_hinh  # noqa: E402
+from cau_hinh import ENV_FILE, library_dir, load_env, lookup_enabled  # noqa: E402,F401  (load_env: kiem_tra_supabase.py dùng)
+import tra_cuu  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent           # thư mục giai-dieu
 CONFIG = HERE / 'supabase' / 'config.json'
@@ -108,7 +113,7 @@ class Supabase:
     def list_tracks(self):
         rows, page = [], 1000
         while True:
-            q = f'/rest/v1/tracks?select=id,source_name,sha256,size,audio_path,cover_path&order=created_at&limit={page}&offset={len(rows)}'
+            q = f'/rest/v1/tracks?select=id,source_name,sha256,size,artist,audio_path,cover_path&order=created_at&limit={page}&offset={len(rows)}'
             batch = self._req('GET', q)
             rows += batch
             if len(batch) < page:
@@ -128,6 +133,16 @@ class Supabase:
         self._req('POST', f'/storage/v1/object/{self.bucket}/{urllib.parse.quote(path)}', data,
                   {'Content-Type': mime, 'x-upsert': 'true', 'cache-control': '31536000'})
 
+    def list_objects(self, folder):
+        """Tên các file trong một thư mục trên kho (chỉ thư mục của chính tài khoản)."""
+        out, page = [], 1000
+        while True:
+            batch = self._req('POST', f'/storage/v1/object/list/{self.bucket}',
+                              {'prefix': folder, 'limit': page, 'offset': len(out)})
+            out += [o['name'] for o in batch if o.get('name')]
+            if len(batch) < page:
+                return out
+
     def remove(self, paths):
         paths = [p for p in paths if p]
         if paths:
@@ -140,6 +155,77 @@ def object_paths(uid, tid, ext, digest, has_cover):
     có thể tiếp tục trả về bản cũ nếu ghi đè lên đường dẫn cũ."""
     v = digest[:12]
     return f'{uid}/music/{tid}-{v}{ext}', (f'{uid}/covers/{tid}-{v}.jpg' if has_cover else None)
+
+
+def artist_object(uid, name, digest):
+    """Đường dẫn ảnh nghệ sĩ: tên nghệ sĩ mã hóa base64url (tên có dấu, chữ Nhật… không hợp lệ trong đường dẫn kho)
+    + mã băm ảnh (không ghi đè, như file nhạc). app.js giải mã lại để biết ảnh của ai."""
+    b = base64.urlsafe_b64encode(name.encode('utf-8')).decode().rstrip('=')
+    return f'{uid}/artists/{b}.{digest[:12]}.jpg'
+
+
+def artist_from_object(fname):
+    parts = fname.split('.')
+    if len(parts) != 3 or parts[2] != 'jpg':
+        return None
+    try:
+        return base64.urlsafe_b64decode(parts[0] + '=' * (-len(parts[0]) % 4)).decode('utf-8') or None
+    except ValueError:
+        return None
+
+
+def sync_artist_images(sb, artists, lookup, dry_run):
+    """Bảo đảm mỗi nghệ sĩ trong thư viện có ảnh trên kho (nếu tìm được), xóa ảnh của nghệ sĩ không còn bài nào.
+    artists: tên nghệ sĩ của từng bài, ví dụ 'Sān-Z & HOYO-MiX'. Tên ghép được tách thành từng người, TRỪ KHI chính
+    tên ghép là một nghệ sĩ (ví dụ nhóm 'Earth, Wind & Fire'): app.js tách theo đúng quy tắc này.
+    Trả về (đã thêm, không tìm thấy, lỗi, số chưa có ảnh khi chạy thử)."""
+    folder = f'{sb.uid}/artists/'
+    existing = {}
+    for f in sb.list_objects(folder):
+        n = artist_from_object(f)
+        if n:
+            existing.setdefault(n.lower(), []).append(folder + f)
+    keep, tried, added, missing, errors, pending = set(), {}, [], [], [], set()
+
+    def ensure(name, report=True):
+        k = name.lower()
+        if k in existing:
+            keep.add(k); return True
+        if k in tried:
+            return tried[k]
+        tried[k] = False
+        if dry_run or not lookup:
+            if report:
+                pending.add(name)
+            return False
+        try:
+            url = lookup.artist_image(name)
+            if url:
+                img = make_cover(lookup.download_art(url))
+                path = artist_object(sb.uid, name, hashlib.sha256(img).hexdigest())
+                sb.upload(path, img, 'image/jpeg')
+                existing[k] = [path]; keep.add(k); tried[k] = True
+                added.append(name)
+            elif report:
+                missing.append(name)
+        except tra_cuu.LookupFailed as e:
+            if report:
+                errors.append((name, str(e)))
+        except ApiError as e:
+            errors.append((name, f'không tải lên được: {e}'))
+        return tried[k]
+
+    for a in sorted(set(artists)):
+        parts = tra_cuu.split_artists(a)
+        if len(parts) > 1 and ensure(a, report=False):
+            continue                                       # cả tên ghép là MỘT nghệ sĩ
+        for p in parts:
+            ensure(p)
+    stale = [p for k, ps in existing.items() if k not in keep for p in ps]
+    stale += [p for k, ps in existing.items() if k in keep for p in ps[1:]]   # ảnh cũ bị trùng
+    if stale and not dry_run:
+        sb.remove(stale)
+    return added, sorted(set(missing)), errors, len(pending)
 
 
 def sha256(path):
@@ -201,15 +287,26 @@ def make_cover(data):
     return out.getvalue()
 
 
+def save_library_artists(env_file, artists):
+    try:
+        p = cau_hinh.library_file(env_file)
+        p.parent.mkdir(exist_ok=True)
+        p.write_text(json.dumps({'artists': artists}, ensure_ascii=False), encoding='utf-8')
+    except OSError:
+        pass
+
+
 def mb(n):
     return f'{n / 1048576:.1f} MB'
 
 
-def main(argv=None):
+def main(argv=None, lookup=None):
+    """lookup: đối tượng tra_cuu.Lookup (để kiểm thử mà không cần internet)."""
     ap = argparse.ArgumentParser(description='Tải nhạc trong music-library lên Supabase.')
     ap.add_argument('--dir', type=Path, help='thư mục nhạc đã xử lý (mặc định: LIBRARY_DIR trong .env, hoặc giai-dieu/music-library)')
     ap.add_argument('--dry-run', action='store_true', help='chỉ xem sẽ làm gì, không thay đổi gì trên Supabase')
     ap.add_argument('--prune', action='store_true', help='xóa trên Supabase những bài không còn trong thư mục')
+    ap.add_argument('--yes', action='store_true', help='không hỏi lại trước khi xóa (dùng với --prune)')
     ap.add_argument('--config', type=Path, default=CONFIG, help=argparse.SUPPRESS)
     ap.add_argument('--env-file', type=Path, default=ENV_FILE, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
@@ -244,6 +341,7 @@ def main(argv=None):
         return 2
 
     by_source = {r['source_name']: r for r in remote}
+    artist_of = {r['source_name']: r.get('artist') or '' for r in remote}   # nghệ sĩ của mọi bài sau lần chạy này
     by_sha = {r['sha256']: r for r in remote}
     local = sorted(p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in MIME)
 
@@ -276,6 +374,7 @@ def main(argv=None):
             if not cover:
                 no_cover.append(src)
             print(f'[{i}/{len(local)}] {"Cập nhật" if old else "Tải lên"}: {src} ({mb(size)})', flush=True)
+            artist_of[src] = info['artist']
             if args.dry_run:
                 (updated if old else added).append(src); continue
 
@@ -308,14 +407,41 @@ def main(argv=None):
 
     gone = [r for r in remote if r['source_name'] not in seen]
     pruned = []
-    if args.prune and not args.dry_run:
+    do_prune = args.prune and not args.dry_run and bool(gone)
+    if do_prune and not args.yes:
+        # --prune xóa cả nhạc trên Supabase: hỏi lại, nhất là khi bạn đã xóa nhạc trên máy sau khi tải lên.
+        print(f'\nSắp XÓA HẲN {len(gone)} bài trên Supabase (cả file nhạc) vì không có trong thư mục {folder}:')
+        for r in gone[:10]:
+            print(f'  - {r["source_name"]}')
+        if len(gone) > 10:
+            print(f'  … và {len(gone) - 10} bài khác')
+        try:
+            ans = input('Gõ  xoa  rồi Enter để xác nhận (chỉ Enter để KHÔNG xóa): ')
+        except EOFError:
+            ans = ''
+        if tra_cuu.norm(ans) != 'xoa':
+            print('Không xóa bài nào.')
+            do_prune = False
+    if do_prune:
         for r in gone:
             try:
                 sb.remove([r['audio_path'], r['cover_path']])
                 sb.delete_track(r['id'])
                 pruned.append(r['source_name'])
+                artist_of.pop(r['source_name'], None)
             except ApiError as e:
                 errors.append((r['source_name'], f'không xóa được: {e}'))
+
+    # Ảnh nghệ sĩ cho playlist nghệ sĩ trong app
+    online = lookup_enabled(args.env_file)
+    lookup = lookup or (tra_cuu.Lookup() if online else None)
+    try:
+        art_added, art_missing, art_errors, art_pending = sync_artist_images(
+            sb, [a for a in artist_of.values() if a], lookup if online else None, args.dry_run)
+    except ApiError as e:
+        art_added, art_missing, art_errors, art_pending = [], [], [('(danh sách ảnh nghệ sĩ)', str(e))], 0
+    if not args.dry_run:
+        save_library_artists(args.env_file, list(artist_of.values()))
 
     used = sum(r.get('size') or 0 for r in remote if r['source_name'] not in pruned)
     used += sum(path.stat().st_size for path in local
@@ -335,11 +461,21 @@ def main(argv=None):
     section('M4A dạng DASH, iPhone không phát được (bỏ qua). Chạy them_nhac.bat hoặc py tools/gan_anh_bia.py '
             'để đóng gói lại thành M4A thường rồi tải lên', dash)
     section('File lớn hơn 50 MB, gói Free không nhận (bỏ qua)', too_big, lambda x: f'{x[0]}  ({mb(x[1])})')
-    if args.prune:
+    section('Đã thêm ảnh nghệ sĩ (lấy từ Deezer)', art_added)
+    section('Không tìm thấy ảnh nghệ sĩ (app sẽ dùng ảnh bìa các bài của họ)', art_missing)
+    section('Không lấy được ảnh nghệ sĩ (mất mạng?), lần chạy sau sẽ thử lại', art_errors, lambda x: f'{x[0]}: {x[1]}')
+    if art_pending:
+        lines.extend(['', f'{art_pending} nghệ sĩ chưa có ảnh' + (' (chạy thật để tìm ảnh)' if args.dry_run else
+                                                             ' (đã tắt tra cứu bằng TRA_CUU=khong)')])
+    if pruned or (args.prune and args.dry_run):
         section('Đã xóa trên Supabase vì không còn trong thư mục' if not args.dry_run else 'Sẽ xóa trên Supabase (--prune)',
                 pruned if not args.dry_run else [r['source_name'] for r in gone])
-    else:
-        section('Có trên Supabase nhưng không còn trong thư mục (thêm --prune để xóa)', [r['source_name'] for r in gone])
+    elif gone:
+        lines.extend(['', f'{len(gone)} bài có trên Supabase nhưng không có trong thư mục này. Không sao nếu bạn đã xóa nhạc '
+                          'trên máy sau khi tải lên: bài vẫn nằm trên Supabase. Muốn xóa bài thì xóa ngay trong app.'])
+        lines.extend(f'  - {r["source_name"]}' for r in gone[:5])
+        if len(gone) > 5:
+            lines.append(f'  … và {len(gone) - 5} bài khác')
     section('Lỗi', errors, lambda x: f'{x[0]}: {x[1]}')
     print('\n'.join(lines))
     return 1 if errors or dash else 0

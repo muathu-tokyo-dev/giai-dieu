@@ -54,6 +54,21 @@ def artist_names(a):
     return {norm(p) for p in parts if norm(p)}
 
 
+# Cách tách tên nhiều nghệ sĩ, GIỐNG HỆT splitArtists() trong app.js (app gom bài theo từng nghệ sĩ).
+# Không tách ở "/" liền chữ (AC/DC) và chữ "x" cuối tên (Lil Nas X).
+SPLIT_ARTISTS = re.compile(r'\s*(?:,|&|;|、|\s/\s|\s(?:feat\.?|ft\.?|featuring|x|và|with)\s)\s*', re.I)
+
+
+def split_artists(a):
+    """'Sān-Z, HOYO-MiX & Jane Huang' -> ['Sān-Z', 'HOYO-MiX', 'Jane Huang'] (giữ nguyên chữ, bỏ trùng)."""
+    out, seen = [], set()
+    for p in SPLIT_ARTISTS.split(unicodedata.normalize('NFC', str(a or ''))):
+        p = p.strip()
+        if p and p.lower() not in seen:
+            seen.add(p.lower()); out.append(p)
+    return out
+
+
 def clean_album(a):
     return re.sub(r'\s+-\s+(Single|EP)$', '', str(a or '')).strip()
 
@@ -156,6 +171,19 @@ class Lookup:
         it = self.itunes(term, 'VN') or self.itunes(term, 'US')
         dz = self.deezer(term)
         return self.decide(it, dz, title, artist)
+
+    def artist_image(self, name):
+        """Ảnh đại diện (1000x1000) của nghệ sĩ trên Deezer, hoặc None nếu không chắc là đúng người.
+        Chỉ nhận nghệ sĩ trùng KHÍT tên (bỏ qua dấu, hoa thường) và có ảnh thật; nhiều người trùng tên thì
+        chỉ chọn khi một người nổi tiếng hơn hẳn (gấp 10 lần số người theo dõi)."""
+        j = self.get_json('https://api.deezer.com/search/artist?' + urllib.parse.urlencode({'q': name, 'limit': 10}))
+        want = norm(name)
+        hits = [x for x in j.get('data', []) if norm(x.get('name')) == want and x.get('picture_xl')
+                and '/artist//' not in x['picture_xl']]          # nghệ sĩ chưa có ảnh: Deezer trả ảnh trống
+        hits.sort(key=lambda x: -(x.get('nb_fan') or 0))
+        if not hits or (len(hits) > 1 and (hits[0].get('nb_fan') or 0) < 10 * max(1, hits[1].get('nb_fan') or 0)):
+            return None
+        return hits[0]['picture_xl']
 
     def download_art(self, url):
         data = self.get_bytes(url)

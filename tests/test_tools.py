@@ -186,7 +186,7 @@ class GanAnhBiaTest(TempDir):
 
 
 # ======================================================================
-class TaiLenTest(TempDir):
+class TaiLenBase(TempDir):
     EMAIL, PASSWORD = 'ban@example.com', 'mat-khau-dai-123'
 
     def setUp(self):
@@ -220,8 +220,11 @@ class TaiLenTest(TempDir):
         return {r['source_name']: r for r in self.fake.rows}
 
     def storage_posts(self):
-        return [p for m, p in self.fake.log if m == 'POST' and p.startswith('/storage/')]
+        return [p for m, p in self.fake.log if m == 'POST' and p.startswith('/storage/') and '/object/list/' not in p]
 
+
+
+class TaiLenTest(TaiLenBase):
     def test_tai_len_lan_dau(self):
         code, out = self.upload()
         self.assertEqual(code, 0, out)
@@ -307,19 +310,34 @@ class TaiLenTest(TempDir):
         self.upload(); r = self.rows()['Đen Vâu - Bài Này Chill Phết.mp3']
         (self.lib / 'Đen Vâu - Bài Này Chill Phết.mp3').unlink()
         code, out = self.upload()
-        self.assertIn('không còn trong thư mục (thêm --prune để xóa) (1)', out)
+        self.assertIn('1 bài có trên Supabase nhưng không có trong thư mục này', out)
+        self.assertIn('  - Đen Vâu - Bài Này Chill Phết.mp3', out)
         self.assertEqual(len(self.fake.rows), 3)
-        code, out = self.upload('--prune')
+        # --prune hỏi lại trước khi xóa: không gõ "xoa" thì không xóa gì
+        for ans in ('', 'khong', EOFError()):
+            with mock.patch('builtins.input', side_effect=[ans]) as ask:
+                code, out = self.upload('--prune')
+            ask.assert_called_once()
+            self.assertEqual(len(self.fake.rows), 3, f'trả lời {ans!r} mà vẫn xóa')
+            self.assertIn('Không xóa bài nào', out)
+        with mock.patch('builtins.input', return_value='Xóa') as ask:
+            code, out = self.upload('--prune')
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.fake.rows), 2)
         self.assertNotIn(('library', r['audio_path']), self.fake.objects)
         self.assertIn('Đã xóa trên Supabase', out)
 
+    def test_prune_yes_khong_hoi(self):
+        self.upload(); (self.lib / 'Đen Vâu - Bài Này Chill Phết.mp3').unlink()
+        with mock.patch('builtins.input', side_effect=AssertionError('không được hỏi')):
+            code, out = self.upload('--prune', '--yes')
+        self.assertEqual((code, len(self.fake.rows)), (0, 2), out)
+
     def test_dry_run_khong_thay_doi_gi(self):
         code, out = self.upload('--dry-run', '--prune')
         self.assertEqual(code, 0, out)
         self.assertEqual((self.fake.rows, self.fake.objects), ([], {}))
-        self.assertEqual([m for m, p in self.fake.log if m != 'GET' and not p.startswith('/auth/')], [])
+        self.assertEqual([m for m, p in self.fake.log if m != 'GET' and not p.startswith(('/auth/', '/storage/v1/object/list/'))], [])
         self.assertIn('Tải lên mới: 3', out)
 
     def test_sai_mat_khau(self):
@@ -377,6 +395,86 @@ class TaiLenTest(TempDir):
 
 
 # ======================================================================
+class AnhNgheSiTest(TaiLenBase):
+    """tai_len.py tìm ảnh nghệ sĩ trên Deezer, tải lên <uid>/artists/<base64url(tên)>.<mã băm>.jpg cho app."""
+
+    def setUp(self):
+        super().setUp()
+        b = self.lib / 'Album' / 'Battery Girl.m4a'                   # bài của nhiều nghệ sĩ, tên ghép
+        f = MP4(b); f.tags['\xa9ART'] = ['Sān-Z & HOYO-MiX']; f.save()
+        self.web = FakeWeb()
+        self.web.add_artist('Sơn Tùng M-TP', fans=100)
+        self.web.add_artist('Sān-Z', fans=50)
+        self.web.add_artist('HOYO-MiX', fans=900)
+        self.web.add_artist('HOYO-MiX', fans=3)                       # trùng tên nhưng ít người theo dõi hơn hẳn
+        # 'Đen Vâu': Deezer không có
+
+    def upload(self, *extra, web=None):
+        web = web or self.web
+        with mock.patch.dict(os.environ, {'TRA_CUU': 'co'}):
+            return run(lambda argv: tai_len.main(argv, lookup=web.lookup()),
+                       ['--dir', str(self.lib), '--config', str(self.cfg), '--env-file', str(self.env), *extra])
+
+    def artist_objects(self):
+        out = {}
+        for (_, path), (data, mime) in self.fake.objects.items():
+            if '/artists/' in path:
+                out[tai_len.artist_from_object(path.rsplit('/', 1)[1])] = (path, data, mime)
+        return out
+
+    def test_tai_anh_tung_nghe_si(self):
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        objs = self.artist_objects()
+        self.assertEqual(sorted(objs), ['HOYO-MiX', 'Sān-Z', 'Sơn Tùng M-TP'], 'tên ghép phải tách thành từng nghệ sĩ')
+        path, data, mime = objs['Sān-Z']
+        self.assertTrue(path.startswith(f'{self.uid}/artists/'), path)
+        self.assertRegex(path.rsplit('/', 1)[1], r'^[A-Za-z0-9_-]+\.[0-9a-f]{12}\.jpg$', 'tên file phải an toàn cho kho')
+        self.assertEqual((mime, Image.open(io.BytesIO(data)).size), ('image/jpeg', (600, 600)))
+        self.assertIn('Đã thêm ảnh nghệ sĩ (lấy từ Deezer) (3)', out)
+        self.assertIn('Không tìm thấy ảnh nghệ sĩ (app sẽ dùng ảnh bìa các bài của họ) (1):\n  - Đen Vâu', out)
+        lib = json.loads((self.tmp / '.cache' / 'thu-vien.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(lib['artists']), ['Sān-Z & HOYO-MiX', 'Sơn Tùng M-TP', 'Đen Vâu'])
+
+        n = len(self.storage_posts()); calls = len(self.web.calls)
+        code, out = self.upload()
+        self.assertEqual(len(self.storage_posts()), n, 'không được tải lại ảnh nghệ sĩ đã có')
+        self.assertNotIn('Đã thêm ảnh nghệ sĩ', out)
+        self.assertFalse(any('Sơn' in urllib.parse.unquote(c) for c in self.web.calls[calls:]), 'nghệ sĩ đã có ảnh thì không tra lại')
+
+    def test_ten_ghep_la_mot_nhom_thi_khong_tach(self):
+        f = MP4(self.lib / 'Album' / 'Battery Girl.m4a'); f.tags['\xa9ART'] = ['Earth, Wind & Fire']; f.save()
+        self.web.add_artist('Earth, Wind & Fire', fans=10)
+        self.web.add_artist('Earth', fans=10)
+        self.upload()
+        names = sorted(self.artist_objects())
+        self.assertIn('Earth, Wind & Fire', names)
+        self.assertNotIn('Earth', names, 'cả tên ghép là một nhóm thì không tách')
+
+    def test_xoa_anh_nghe_si_khong_con_bai_nao(self):
+        self.upload()
+        (self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3').unlink()
+        self.upload('--prune', '--yes')
+        self.assertNotIn('Sơn Tùng M-TP', self.artist_objects(), 'ảnh của nghệ sĩ không còn bài nào phải bị xóa')
+        self.assertIn('HOYO-MiX', self.artist_objects())
+
+    def test_chay_thu_va_tat_tra_cuu_thi_khong_goi_mang(self):
+        code, out = self.upload('--dry-run')
+        self.assertEqual((self.web.calls, self.artist_objects()), ([], {}))
+        self.assertIn('nghệ sĩ chưa có ảnh (chạy thật để tìm ảnh)', out)
+        with mock.patch.dict(os.environ, {'TRA_CUU': 'khong'}):
+            code, out = run(tai_len.main, ['--dir', str(self.lib), '--config', str(self.cfg), '--env-file', str(self.env)])
+        self.assertEqual((code, self.artist_objects()), (0, {}), out)
+        self.assertIn('đã tắt tra cứu', out)
+
+    def test_mat_mang_khi_tim_anh_van_tai_nhac_binh_thuong(self):
+        self.web.offline = True
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.fake.rows), 3)
+        self.assertIn('Không lấy được ảnh nghệ sĩ (mất mạng?)', out)
+
+
 class KiemTraSupabaseTest(TempDir):
     def setUp(self):
         super().setUp()
@@ -438,7 +536,7 @@ def jpeg(color=(10, 120, 200), size=(1000, 1000)):
 class FakeWeb:
     """Giả lập iTunes / Deezer: trả kết quả theo từ khóa tìm kiếm, đếm số lần gọi, có thể giả lập mất mạng."""
     def __init__(self):
-        self.itunes, self.deezer, self.calls, self.offline = {}, {}, [], False
+        self.itunes, self.deezer, self.artists, self.calls, self.offline = {}, {}, {}, [], False
 
     def add(self, term, itunes=(), deezer=()):
         self.itunes[tra_cuu.norm(term)] = [{'kind': 'song', 'trackName': t, 'artistName': a, 'collectionName': al,
@@ -455,6 +553,8 @@ class FakeWeb:
         term = tra_cuu.norm((q.get('term') or q.get('q'))[0])
         if 'itunes' in url:
             return {'results': self.itunes.get(term, []) if q['country'][0] == 'VN' else []}
+        if '/search/artist' in url:                    # Deezer tìm gần đúng: trả cả nghệ sĩ có tên chứa từ khóa
+            return {'data': [a for k, v in self.artists.items() if term in k or k in term for a in v]}
         return {'data': self.deezer.get(term, [])}
 
     def get_bytes(self, url):
@@ -462,6 +562,11 @@ class FakeWeb:
         if self.offline:
             raise tra_cuu.LookupFailed('không có mạng')
         return jpeg()
+
+    def add_artist(self, name, fans=1, picture=True):
+        k = tra_cuu.norm(name)
+        self.artists.setdefault(k, []).append({'name': name, 'nb_fan': fans, 'picture_xl':
+            f'https://dz.example/images/artist/{len(self.calls)}{k.replace(" ", "")}/1000' if picture else 'https://dz.example/images/artist//1000'})
 
     def lookup(self):
         return tra_cuu.Lookup(self.get_json, self.get_bytes, throttle=False)
@@ -609,6 +714,47 @@ class TraCuuTest(TempDir):
         self.assertIn('BITE!.m4a  →  San-Z & HOYO-MiX (đoán theo các bài cùng thư mục)', out)
         self.assertNotIn('Không chắc nghệ sĩ', out)
         self.assertTrue((m / 'BITE!.jpg').is_file(), 'phải tải ảnh bìa của lựa chọn đã chọn')
+
+    def test_thu_muc_chi_con_bai_moi_thi_doan_theo_thu_vien(self):
+        # Đã xóa nhạc cũ trên máy sau khi tải lên: thư mục chỉ còn 1 bài mới, dùng nghệ sĩ trong thư viện trên Supabase
+        m = self.tmp / 'music'; m.mkdir()
+        (m / 'BITE!.m4a').write_bytes(m4a_bytes())
+        web = FakeWeb()
+        web.add('BITE!', itunes=[('Bite', 'aespa', 'LEMONADE'), ('BITE', 'Troye Sivan', 'Blue'), ('BITE!', 'San-Z & HOYO-MiX', 'BITE!')],
+                deezer=[('Bite', 'Jay Park', 'Bite'), ('BITE!', 'San-Z', 'BITE!')])
+        env = self.tmp / '.env'; env.write_text('', encoding='utf-8')
+        code, out = self.run_tool(m, web, '--env-file', str(env))
+        self.assertNotIn('\xa9ART', MP4(self.tmp / 'lib' / 'BITE!.m4a').tags, 'chưa có thư viện thì không đoán')
+        (self.tmp / '.cache').mkdir()
+        (self.tmp / '.cache' / 'thu-vien.json').write_text(json.dumps(
+            {'artists': ['San-Z & HOYO-MiX'] * 2 + ['HOYO-MiX & San-Z', 'Đen Vâu']}), encoding='utf-8')
+        code, out = self.run_tool(m, web, '--env-file', str(env))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(MP4(self.tmp / 'lib' / 'BITE!.m4a').tags['\xa9ART'], ['San-Z & HOYO-MiX'])
+        self.assertIn('BITE!.m4a  →  San-Z & HOYO-MiX (đoán theo nghệ sĩ trong thư viện của bạn)', out)
+
+    def test_tach_ten_nhieu_nghe_si(self):
+        sp = tra_cuu.split_artists
+        self.assertEqual(sp('Sān-Z, HOYO-MiX & Jane Huang'), ['Sān-Z', 'HOYO-MiX', 'Jane Huang'])
+        self.assertEqual(sp('HOYO-MiX & Sān-Z'), ['HOYO-MiX', 'Sān-Z'])
+        self.assertEqual(sp('Đen feat. MIN x Vũ'), ['Đen', 'MIN', 'Vũ'])
+        self.assertEqual(sp('Sơn Tùng M-TP và Snoop Dogg'), ['Sơn Tùng M-TP', 'Snoop Dogg'])
+        self.assertEqual(sp('AC/DC'), ['AC/DC'])
+        self.assertEqual(sp('Lil Nas X'), ['Lil Nas X'])
+        self.assertEqual(sp('A / B; a'), ['A', 'B'], 'bỏ trùng không phân biệt hoa thường')
+        self.assertEqual(sp(''), [])
+
+    def test_anh_nghe_si_chi_lay_khi_chac_chan(self):
+        w = FakeWeb()
+        w.add_artist('HOYO-MiX', fans=900); w.add_artist('HOYO-MiX', fans=3); w.add_artist('HOYO-MiX Band', fans=99999)
+        w.add_artist('Ymir', fans=1729); w.add_artist('Ymir', fans=19 * 20)
+        w.add_artist('Vô Danh', picture=False)
+        L = w.lookup()
+        self.assertIn('/images/artist/', L.artist_image('hoyo mix') or '', 'trùng khít tên (bỏ qua dấu, hoa thường)')
+        self.assertNotIn('Band', L.artist_image('HOYO-MiX'))
+        self.assertIsNone(L.artist_image('Ymir'), 'hai người trùng tên, không ai nổi tiếng hơn hẳn')
+        self.assertIsNone(L.artist_image('Vô Danh'), 'Deezer không có ảnh thật')
+        self.assertIsNone(L.artist_image('Không Có'))
 
     def test_thu_muc_nhieu_nghe_si_khac_nhau_thi_khong_doan(self):
         m = self.tmp / 'music'; m.mkdir()

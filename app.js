@@ -43,6 +43,8 @@ const IC = {
   sync: ['s', '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>'],
   download: ['s', '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'],
   logout: ['s', '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3"/>'],
+  image: ['s', '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>'],
+  undo: ['s', '<path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/>'],
 };
 function ic(n, cls = '') { const d = IC[n]; return `<svg class="ic ${d[0]} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d[1]}</svg>`; }
 
@@ -100,6 +102,7 @@ function mediaDuration(blob) {
 const S = {
   tracks: [], byId: new Map(), playlists: [], art: new Map(), artIds: new Set(),
   have: new Set(),          // id các bài đã có file nhạc trên máy (bài từ Supabase có thể chưa tải về)
+  artistImg: new Map(),     // tên nghệ sĩ (chữ thường) -> { name, path, got }: ảnh nghệ sĩ trên Supabase
   syncing: false,
   queue: [], orig: null, qi: -1, shuffle: false, repeat: 'off', from: '',
   tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '',
@@ -214,17 +217,48 @@ const artIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => 
 function hydrateArt(root) {
   root.querySelectorAll('[data-art]').forEach(el => artIO ? artIO.observe(el) : fillArt(el));
 }
-function coverHTML(t, size = '', icon = 'note', seed) {
-  const g = grad(seed || (t ? t.album || t.title : 'x'));
-  if (t && S.artIds.has(t.id)) {
-    const url = artUrlCached(t.id);
+/* Mọi ảnh nằm trong kho "art" của IndexedDB, theo khóa:
+     <mã bài>          ảnh bìa bài hát
+     ar:<nghệ sĩ>      ảnh nghệ sĩ đồng bộ từ Supabase (tools/tai_len.py tìm trên Deezer)
+     cu:pl:<mã>        ảnh bìa bạn tự chọn cho playlist
+     cu:ar:<nghệ sĩ>   ảnh bạn tự chọn cho playlist nghệ sĩ */
+function artHTML(key, size = '', icon = 'note', seed = 'x') {
+  const g = grad(seed);
+  if (key && S.artIds.has(key)) {
+    const url = artUrlCached(key);
     if (url) return `<div class="cover ${size}"><img src="${url}" alt=""></div>`;
-    return `<div class="cover ${size}" style="${g}" data-art="${esc(t.id)}">${ic(icon)}</div>`;
+    return `<div class="cover ${size}" style="${g}" data-art="${esc(key)}">${ic(icon)}</div>`;
   }
   return `<div class="cover ${size}" style="${g}">${ic(icon)}</div>`;
 }
+function coverHTML(t, size = '', icon = 'note', seed) { return artHTML(t && t.id, size, icon, seed || (t ? t.album || t.title : 'x')); }
+function dropArtUrl(key) { if (S.art.has(key)) { URL.revokeObjectURL(S.art.get(key)); S.art.delete(key); } }
 function firstWithArt(ids) { for (const id of ids) if (S.artIds.has(id)) return S.byId.get(id); return S.byId.get(ids[0]); }
 function groupCover(ids, size, icon, seed) { return coverHTML(firstWithArt(ids), size, icon, seed); }
+/* Ảnh ghép 2x2 từ ảnh bìa của 4 bài đầu tiên trong ids (mỗi album lấy một ảnh), như Spotify.
+   Chưa đủ 4 ảnh khác nhau thì dùng ảnh của bài đầu tiên có ảnh. */
+function mosaicHTML(ids, size, icon, seed) {
+  const pick = [], albums = new Set();
+  for (const id of ids) {
+    const t = S.byId.get(id);
+    if (!t || !S.artIds.has(id) || pick.includes(id)) continue;
+    if (t.album) { const k = norm(t.album); if (albums.has(k)) continue; albums.add(k); }
+    pick.push(id); if (pick.length === 4) break;
+  }
+  if (pick.length < 4) return artHTML(pick[0] || null, size, icon, seed);
+  return `<div class="cover ${size} mosaic">${pick.map(id => artHTML(id, '', icon, seed)).join('')}</div>`;
+}
+const newestFirst = ids => ids.slice().sort((a, b) => ((S.byId.get(b) || {}).addedAt || 0) - ((S.byId.get(a) || {}).addedAt || 0));
+// Ảnh bìa playlist: ảnh bạn chọn, nếu không thì ghép 4 bài thêm vào gần nhất.
+function playlistCover(p, size = '') {
+  const k = 'cu:pl:' + p.id;
+  return S.artIds.has(k) ? artHTML(k, size, 'list', p.name) : mosaicHTML(p.trackIds.slice().reverse(), size, 'list', p.name);
+}
+// Ảnh playlist nghệ sĩ: ảnh bạn chọn > ảnh nghệ sĩ từ Supabase > ghép 4 bài mới thêm gần nhất.
+function artistCover(a, size = '') {
+  for (const k of ['cu:ar:' + a.key, 'ar:' + a.key]) if (S.artIds.has(k)) return artHTML(k, size + ' round', 'user', a.name);
+  return mosaicHTML(newestFirst(a.ids), size + ' round', 'user', a.name);
+}
 
 /* ---------------- thư viện ---------------- */
 function addTrackToState(t) { S.tracks.push(t); S.byId.set(t.id, t); }
@@ -275,16 +309,24 @@ async function importFiles(files) {
 
 async function deleteTrack(id) {
   const t = S.byId.get(id); if (!t) return;
-  if (t.cloud) { // bài từ máy tính: xóa ở máy tính, lần đồng bộ sau sẽ tự gỡ khỏi iPhone
-    openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Xóa bài từ máy tính</div>
-      <p>“${esc(t.title)}” được đồng bộ từ máy tính. Để xóa hẳn: xóa file trong thư mục <b>music</b> trên máy tính rồi chạy <b>them_nhac.bat --prune</b>. Lần đồng bộ sau, bài sẽ tự biến mất khỏi iPhone.</p>
-      ${S.have.has(id) ? `<button class="it" data-rmdl>${ic('trash')}<span>Chỉ xóa bản đã tải trên iPhone (giải phóng bộ nhớ)</span></button>` : ''}</div>`);
-    const b = overlay.querySelector('[data-rmdl]'); if (b) b.onclick = () => { closeOverlay(); removeDownload(id); };
+  if (t.cloud) { // bài từ máy tính: xóa hẳn trên Supabase, hoặc chỉ xóa bản đã tải
+    const items = [{ label: 'Xóa vĩnh viễn (khỏi Supabase và mọi máy)', icon: 'trash', danger: true, fn: () => deleteCloudTrack(id) }];
+    if (S.have.has(id)) items.unshift({ label: 'Chỉ xóa bản đã tải trên iPhone (giải phóng bộ nhớ)', icon: 'cloud', fn: () => removeDownload(id) });
+    sheet(items, trackHead(t));
     return;
   }
   if (!await confirmBox('Xóa bài hát?', `“${t.title}” sẽ bị xóa khỏi app. File gốc trong app Tệp vẫn còn.`, 'Xóa')) return;
   await removeLocal(id);
   saveState(); updatePlayerUI(); render(); toast('Đã xóa');
+}
+
+async function deleteCloudTrack(id) {
+  const t = S.byId.get(id); if (!t || !t.cloud) return;
+  if (!await confirmBox('Xóa vĩnh viễn?', `“${t.title}” sẽ bị xóa khỏi Supabase (cả file nhạc) và biến mất trên mọi máy. Không hoàn tác được.`, 'Xóa vĩnh viễn')) return;
+  try { await Cloud.deleteTrack(id, [t.cloud.audio, t.cloud.cover]); }
+  catch (e) { toast('Không xóa được trên Supabase: ' + e.message, 3500); return; }
+  await removeLocal(id);
+  saveState(); updatePlayerUI(); render(); toast('Đã xóa vĩnh viễn');
 }
 
 // Gỡ hẳn một bài khỏi iPhone: thông tin, file nhạc, ảnh bìa, playlist, danh sách chờ.
@@ -293,7 +335,7 @@ async function removeLocal(id) {
   await dbDel('tracks', id); await dbDel('blobs', id); await dbDel('art', id);
   S.tracks = S.tracks.filter(x => x.id !== id); S.byId.delete(id);
   S.artIds.delete(id); S.have.delete(id);
-  if (S.art.has(id)) { URL.revokeObjectURL(S.art.get(id)); S.art.delete(id); }
+  dropArtUrl(id);
   for (const p of S.playlists) if (p.trackIds.includes(id)) { p.trackIds = p.trackIds.filter(x => x !== id); await dbPut('playlists', p); }
   const wasCur = S.queue[S.qi] === id;
   const ci = S.queue.indexOf(id);
@@ -348,15 +390,60 @@ function addToPlaylistSheet(id) {
     } })));
   sheet(items, '<div class="title">Thêm vào playlist</div>');
 }
+function coverItems(key, def) {
+  const items = [{ label: 'Đổi ảnh bìa (chọn từ Ảnh)', icon: 'image', fn: () => pickCover(key) }];
+  if (S.artIds.has(key)) items.push({ label: 'Dùng ảnh mặc định (' + def + ')', icon: 'undo', fn: () => clearCover(key) });
+  return items;
+}
 async function playlistMenu(p) {
   sheet([
     { label: 'Đổi tên', icon: 'edit', fn: async () => {
       const v = await form('Đổi tên playlist', [{ name: 'name', label: 'Tên mới', value: p.name }]);
       if (v && v.name) { p.name = v.name; await dbPut('playlists', p); render(); } } },
+    ...coverItems('cu:pl:' + p.id, 'ghép 4 bài gần nhất'),
     { label: 'Xóa playlist', icon: 'trash', danger: true, fn: async () => {
       if (!await confirmBox('Xóa playlist?', `“${p.name}” sẽ bị xóa. Các bài hát vẫn còn trong thư viện.`, 'Xóa')) return;
-      await dbDel('playlists', p.id); S.playlists = S.playlists.filter(x => x !== p); back(); } },
-  ], `<div class="title">${esc(p.name)}</div>`);
+      await dbDel('playlists', p.id); await clearCover('cu:pl:' + p.id, true);
+      S.playlists = S.playlists.filter(x => x !== p); back(); } },
+  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${p.trackIds.length} bài</div></div></div>`);
+}
+function artistMenu(a) {
+  sheet(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? 'ảnh nghệ sĩ' : 'ghép 4 bài gần nhất'),
+    `<div class="sh">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Playlist nghệ sĩ · ${a.ids.length} bài</div></div></div>`);
+}
+
+/* ---------------- ảnh bìa tự chọn ---------------- */
+const imgInput = $('#imgFile');
+function pickCover(key) {
+  imgInput.value = '';
+  imgInput.onchange = () => { const f = imgInput.files[0]; imgInput.value = ''; if (f) setCover(key, f); };
+  imgInput.click();
+}
+// Cắt ảnh thành hình vuông ở giữa, thu nhỏ còn tối đa 600x600 (JPEG) cho nhẹ.
+async function squareImage(file, size = 600) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => {
+      const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Không đọc được ảnh này')); i.src = url;
+    });
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!s) throw new Error('Không đọc được ảnh này');
+    const c = document.createElement('canvas'); c.width = c.height = Math.min(size, s);
+    c.getContext('2d').drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, c.width, c.height);
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Không xử lý được ảnh')), 'image/jpeg', 0.85));
+  } finally { URL.revokeObjectURL(url); }
+}
+async function setCover(key, file) {
+  try {
+    const blob = await squareImage(file);
+    await dbPut('art', blob, key); dropArtUrl(key); S.artIds.add(key);
+    render(); toast('Đã đổi ảnh bìa');
+  } catch (e) { toast(e.message || 'Không dùng được ảnh này', 3000); }
+}
+async function clearCover(key, quiet) {
+  if (!S.artIds.has(key)) return;
+  await dbDel('art', key); S.artIds.delete(key); dropArtUrl(key);
+  if (!quiet) { render(); toast('Đã dùng lại ảnh mặc định'); }
 }
 
 /* ---------------- menu bài hát ---------------- */
@@ -370,8 +457,12 @@ function trackMenu(id, ctx) {
   ];
   if (ctx && ctx.playlist) items.push({ label: 'Xóa khỏi playlist này', icon: 'x', fn: async () => {
     const p = ctx.playlist; p.trackIds = p.trackIds.filter(x => x !== id); await dbPut('playlists', p); render(); } });
-  items.push(
-    { label: 'Đến nghệ sĩ', icon: 'user', fn: () => { closePlayer(); go({ v: 'artist', a: t.artist }); } });
+  const arts = artistsOf(t);
+  items.push({ label: 'Đến nghệ sĩ', icon: 'user', fn: () => {
+    if (arts.length === 1) { closePlayer(); go({ v: 'artist', a: arts[0] }); return; }
+    sheet(arts.map(n => ({ label: n, icon: 'user', fn: () => { closePlayer(); go({ v: 'artist', a: n }); } })),
+      '<div class="title">Chọn nghệ sĩ</div>');
+  } });
   if (t.album) items.push({ label: 'Đến album', icon: 'disc', fn: () => { closePlayer(); go({ v: 'album', a: t.album }); } });
   if (t.cloud && !S.have.has(id)) items.push({ label: 'Tải về để nghe offline', icon: 'download', fn: () => downloadOne(id) });
   if (t.cloud && S.have.has(id)) items.push({ label: 'Xóa bản đã tải (vẫn còn trên mây)', icon: 'cloud', fn: () => removeDownload(id) });
@@ -829,12 +920,46 @@ async function fetchCovers(list) {
         const blob = await Cloud.download(t.cloud.cover);
         if (!S.byId.has(t.id)) continue;
         await dbPut('art', blob.type ? blob : new Blob([blob], { type: 'image/jpeg' }), t.id);
-        if (S.art.has(t.id)) { URL.revokeObjectURL(S.art.get(t.id)); S.art.delete(t.id); }
-        S.artIds.add(t.id);
+        dropArtUrl(t.id); S.artIds.add(t.id);
       } catch (e) { if (e.status === 0) return; } // mất mạng: lần đồng bộ sau tải tiếp
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
+/* Ảnh nghệ sĩ: tools/tai_len.py tìm trên Deezer và tải lên <tài khoản>/artists/. Danh sách ảnh (và ảnh nào đã
+   tải về máy) được ghi nhớ trong localStorage; ảnh nằm trong kho "art" với khóa ar:<tên nghệ sĩ>. */
+function saveArtistImgs() {
+  try { localStorage.setItem('gd_artists', JSON.stringify([...S.artistImg])); } catch (e) {}
+}
+function loadArtistImgs() {
+  try { S.artistImg = new Map(JSON.parse(localStorage.getItem('gd_artists') || '[]')); } catch (e) { S.artistImg = new Map(); }
+}
+async function syncArtistImages() {
+  let list;
+  try { list = await Cloud.listArtistImages(); } catch (e) { return; } // ảnh nghệ sĩ không bắt buộc: lần sau thử lại
+  const next = new Map();
+  for (const o of list) { const k = akey(o.name); if (!next.has(k)) next.set(k, { name: o.name, path: o.path, got: '' }); }
+  for (const [k, o] of S.artistImg) {
+    const n = next.get(k);
+    if (n && o.got === n.path && S.artIds.has('ar:' + k)) { n.got = o.got; continue; } // đã có đúng ảnh này
+    if (S.artIds.has('ar:' + k)) { await dbDel('art', 'ar:' + k); S.artIds.delete('ar:' + k); dropArtUrl('ar:' + k); }
+  }
+  S.artistImg = next; saveArtistImgs();
+  render();
+  for (const [k, o] of next) {
+    if (o.got) continue;
+    try {
+      const blob = await Cloud.download(o.path);
+      if (S.artistImg.get(k) !== o) continue;              // đã đăng xuất / đồng bộ lại trong lúc tải
+      await dbPut('art', blob.type ? blob : new Blob([blob], { type: 'image/jpeg' }), 'ar:' + k);
+      dropArtUrl('ar:' + k); S.artIds.add('ar:' + k); o.got = o.path; saveArtistImgs();
+    } catch (e) { if (e.status === 0) break; }           // mất mạng: lần đồng bộ sau tải tiếp
+  }
+}
+async function clearArtistImages() {
+  for (const k of S.artistImg.keys()) { await dbDel('art', 'ar:' + k); S.artIds.delete('ar:' + k); dropArtUrl('ar:' + k); }
+  S.artistImg = new Map(); localStorage.removeItem('gd_artists');
 }
 
 let lastSync = +localStorage.getItem('gd_lastSync') || 0;
@@ -863,10 +988,7 @@ async function syncCloud({ quiet = false } = {}) {
           const metaChanged = Object.keys(meta).some(k => t[k] !== meta[k]);
           if (fileChanged) dropPrep(t.id);
           if (fileChanged && S.have.has(t.id)) { await dbDel('blobs', t.id); S.have.delete(t.id); } // bản cũ: tải lại khi phát
-          if (coverChanged && S.artIds.has(t.id)) {
-            await dbDel('art', t.id); S.artIds.delete(t.id);
-            if (S.art.has(t.id)) { URL.revokeObjectURL(S.art.get(t.id)); S.art.delete(t.id); }
-          }
+          if (coverChanged && S.artIds.has(t.id)) { await dbDel('art', t.id); S.artIds.delete(t.id); dropArtUrl(t.id); }
           if (fileChanged || coverChanged || metaChanged) { Object.assign(t, meta, { cloud }); await saveTrack(t); res.updated++; }
         }
         if (cloud.cover && !S.artIds.has(t.id)) covers.push(t);
@@ -875,6 +997,7 @@ async function syncCloud({ quiet = false } = {}) {
       if (res.removed) saveState();
       render(); updatePlayerUI();
       await fetchCovers(covers);
+      await syncArtistImages();
       lastSync = Date.now(); localStorage.setItem('gd_lastSync', String(lastSync));
       const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`].filter(Boolean);
       if (parts.length) toast('Đã đồng bộ: ' + parts.join(', '), 3000);
@@ -938,6 +1061,7 @@ async function logout() {
   if (!await confirmBox('Đăng xuất?', `${n} bài từ máy tính sẽ được gỡ khỏi iPhone này (vẫn còn trên Supabase, đăng nhập lại là có). Nhạc bạn nhập bằng nút + vẫn giữ nguyên.`, 'Đăng xuất')) return;
   await Cloud.logout();
   for (const t of S.tracks.filter(x => x.cloud)) await removeLocal(t.id);
+  await clearArtistImages();
   lastSync = 0; localStorage.removeItem('gd_lastSync');
   saveState(); updatePlayerUI(); render(); toast('Đã đăng xuất');
 }
@@ -1030,8 +1154,10 @@ function vHome() {
   const lk = liked();
   const tiles = [`<button class="tile" data-act="shuffleAll"><div class="cover" style="${grad('all')}">${ic('shuffle')}</div><span>Phát ngẫu nhiên tất cả</span></button>`,
     `<button class="tile" data-go="liked"><div class="cover" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><span>Bài hát đã thích</span></button>`]
-    .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${p.id}">${p.trackIds.length ? groupCover(p.trackIds, '', 'list', p.name) : `<div class="cover" style="${grad(p.name)}">${ic('list')}</div>`}<span>${esc(p.name)}</span></button>`));
+    .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${p.id}">${playlistCover(p)}<span>${esc(p.name)}</span></button>`));
   html += `<div class="tiles">${tiles.join('')}</div>`;
+  const ap = artistPlaylists().slice(0, 12);
+  if (ap.length) html += `<h2>Playlist nghệ sĩ</h2><div class="hscroll">${ap.map(a => artistCard(a)).join('')}</div>`;
   const recent = S.tracks.filter(t => t.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 12);
   if (recent.length) { const l = listRef(recent.map(t => t.id), 'Nghe gần đây');
     html += `<h2>Nghe gần đây</h2><div class="hscroll">${recent.map((t, i) => cardHTML(t, l, i)).join('')}</div>`; }
@@ -1043,6 +1169,16 @@ function vHome() {
   return html;
 }
 
+function artistCard(a) {
+  return `<button class="card" data-go="artist:${esc(a.name)}">${artistCover(a, 'md')}<div class="t" style="text-align:center">${esc(a.name)}</div><div class="s" style="text-align:center">${a.ids.length} bài</div></button>`;
+}
+function artistRow(a, sub) {
+  return `<div class="row" data-go="artist:${esc(a.name)}">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div></div></div>`;
+}
+function playlistRow(p) {
+  return `<div class="row" data-go="playlist:${p.id}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${p.trackIds.length} bài</div></div></div>`;
+}
+
 function vSearch() {
   return `<div class="top"><h1>Tìm kiếm</h1></div>
     <div class="sbox">${ic('search')}<input id="q" type="search" placeholder="Bài hát, nghệ sĩ, album" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>
@@ -1052,28 +1188,64 @@ function searchResults() {
   const q = norm(S.q);
   if (!S.tracks.length) return emptyHTML();
   if (!q) {
-    const arts = artistsList().slice(0, 8);
-    return arts.length ? `<h2>Nghệ sĩ của bạn</h2><div class="grid">${arts.map(a => `<button class="card" data-go="artist:${esc(a.name)}">${groupCover(a.ids, 'md round', 'user', a.name)}<div class="t" style="text-align:center">${esc(a.name)}</div></button>`).join('')}</div>` : '';
+    const arts = artistsList().filter(a => a.key !== akey(UNKNOWN_ARTIST)).sort((a, b) => b.ids.length - a.ids.length).slice(0, 8);
+    return arts.length ? `<h2>Nghệ sĩ của bạn</h2><div class="grid">${arts.map(artistCard).join('')}</div>` : '';
   }
   const words = q.split(/\s+/);
   const match = s => { const n = norm(s); return words.every(w => n.includes(w)); };
-  const tr = S.tracks.filter(t => match(t.title + ' ' + t.artist + ' ' + t.album)).sort(byTitle).slice(0, 60);
+  const tr = S.tracks.filter(t => match(t.title + ' ' + t.artist + ' ' + t.album + ' ' + artistsOf(t).join(' '))).sort(byTitle).slice(0, 60);
   const ar = artistsList().filter(a => match(a.name)).slice(0, 6);
   const al = albumsList().filter(a => match(a.name + ' ' + a.artist)).slice(0, 6);
   const pl = S.playlists.filter(p => match(p.name)).slice(0, 6);
   let h = '';
-  if (ar.length) h += `<h2>Nghệ sĩ</h2>` + ar.map(a => `<div class="row" data-go="artist:${esc(a.name)}">${groupCover(a.ids, 'sm round', 'user', a.name)}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Nghệ sĩ · ${a.ids.length} bài</div></div></div>`).join('');
+  if (ar.length) h += `<h2>Nghệ sĩ</h2>` + ar.map(a => artistRow(a, `Nghệ sĩ · ${a.ids.length} bài`)).join('');
   if (al.length) h += `<h2>Album</h2>` + al.map(a => `<div class="row" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'sm', 'disc', a.name)}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Album · ${esc(a.artist)}</div></div></div>`).join('');
-  if (pl.length) h += `<h2>Playlist</h2>` + pl.map(p => `<div class="row" data-go="playlist:${p.id}">${p.trackIds.length ? groupCover(p.trackIds, 'sm', 'list', p.name) : `<div class="cover sm" style="${grad(p.name)}">${ic('list')}</div>`}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${p.trackIds.length} bài</div></div></div>`).join('');
+  if (pl.length) h += `<h2>Playlist</h2>` + pl.map(playlistRow).join('');
   if (tr.length) h += `<h2>Bài hát</h2>` + rowsHTML(tr, 'Kết quả tìm kiếm');
   return h || `<div class="empty"><h2>Không tìm thấy “${esc(S.q)}”</h2><p>Thử từ khóa khác, không cần gõ dấu.</p></div>`;
 }
 
+/* ---------------- nghệ sĩ ----------------
+   Một bài có thể của nhiều nghệ sĩ ("Sān-Z, HOYO-MiX & Jane Huang"): bài được xếp vào từng người,
+   nên "Sān-Z & HOYO-MiX" và "HOYO-MiX & Sān-Z" cùng về hai nghệ sĩ Sān-Z và HOYO-MiX.
+   Cách tách GIỐNG HỆT split_artists() trong tools/tra_cuu.py. Không tách ở "/" liền chữ (AC/DC)
+   và chữ "x" cuối tên (Lil Nas X). */
+const UNKNOWN_ARTIST = 'Nghệ sĩ không rõ';
+const SPLIT_ARTISTS = /\s*(?:,|&|;|、|\s\/\s|\s(?:feat\.?|ft\.?|featuring|x|và|with)\s)\s*/i;
+const akey = n => String(n || '').normalize('NFC').trim().toLowerCase();
+function splitArtists(a) {
+  const out = [], seen = new Set();
+  for (let p of String(a || '').normalize('NFC').split(SPLIT_ARTISTS)) {
+    p = p.trim();
+    if (p && !seen.has(p.toLowerCase())) { seen.add(p.toLowerCase()); out.push(p); }
+  }
+  return out;
+}
+// Các nghệ sĩ của một bài. Tên ghép mà chính nó là MỘT nghệ sĩ (có ảnh nghệ sĩ trên Supabase, ví dụ nhóm
+// "Earth, Wind & Fire") thì giữ nguyên, như tools/tai_len.py.
+function artistsOf(t) {
+  const a = (t.artist || '').normalize('NFC').trim() || UNKNOWN_ARTIST;
+  if (S.artistImg.has(akey(a))) return [a];
+  const parts = splitArtists(a);
+  return parts.length ? parts : [UNKNOWN_ARTIST];
+}
 function artistsList() {
   const m = new Map();
-  for (const t of S.tracks) { const k = t.artist; if (!m.has(k)) m.set(k, []); m.get(k).push(t.id); }
-  return [...m].map(([name, ids]) => ({ name, ids })).sort((a, b) => norm(a.name).localeCompare(norm(b.name)));
+  for (const t of S.tracks) for (const n of artistsOf(t)) {
+    const k = akey(n);
+    let a = m.get(k);
+    if (!a) m.set(k, a = { name: (S.artistImg.get(k) || {}).name || n, key: k, ids: [] });
+    a.ids.push(t.id);
+  }
+  return [...m.values()].sort((a, b) => norm(a.name).localeCompare(norm(b.name)));
 }
+function findArtist(name) {
+  const k = akey(name), ids = S.tracks.filter(t => artistsOf(t).some(n => akey(n) === k)).map(t => t.id);
+  return { name: (S.artistImg.get(k) || {}).name || (ids.length ? artistsOf(S.byId.get(ids[0])).find(n => akey(n) === k) : name), key: k, ids };
+}
+// Playlist nghệ sĩ: tự động, cho mỗi nghệ sĩ có từ 2 bài trở lên (nhiều bài nhất trước).
+const artistPlaylists = () => artistsList().filter(a => a.ids.length >= 2 && a.key !== akey(UNKNOWN_ARTIST))
+  .sort((a, b) => b.ids.length - a.ids.length || norm(a.name).localeCompare(norm(b.name)));
 function albumsList() {
   const m = new Map();
   for (const t of S.tracks) { if (!t.album) continue; if (!m.has(t.album)) m.set(t.album, { name: t.album, artist: t.artist, ids: [] }); m.get(t.album).ids.push(t.id); }
@@ -1097,9 +1269,11 @@ function vLibrary() {
   } else if (S.lib === 'playlists') {
     h += `<div class="row" data-act="newPlaylist"><div class="cover sm" style="background:var(--bg3)">${ic('plus')}</div><div class="meta"><div class="t">Tạo playlist</div></div></div>`;
     h += `<div class="row" data-go="liked"><div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><div class="meta"><div class="t">Bài hát đã thích</div><div class="s">Playlist · ${liked().length} bài</div></div></div>`;
-    h += S.playlists.slice().reverse().map(p => `<div class="row" data-go="playlist:${p.id}">${p.trackIds.length ? groupCover(p.trackIds, 'sm', 'list', p.name) : `<div class="cover sm" style="${grad(p.name)}">${ic('list')}</div>`}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${p.trackIds.length} bài</div></div></div>`).join('');
+    h += S.playlists.slice().reverse().map(playlistRow).join('');
+    const ap = artistPlaylists();
+    if (ap.length) h += `<h2>Playlist nghệ sĩ <small class="muted">· tự động</small></h2>` + ap.map(a => artistRow(a, `Playlist nghệ sĩ · ${a.ids.length} bài`)).join('');
   } else if (S.lib === 'artists') {
-    h += artistsList().map(a => `<div class="row" data-go="artist:${esc(a.name)}">${groupCover(a.ids, 'sm round', 'user', a.name)}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${a.ids.length} bài</div></div></div>`).join('');
+    h += artistsList().map(a => artistRow(a, `${a.ids.length} bài`)).join('');
   } else {
     const al = albumsList();
     h += al.length ? `<div class="grid">${al.map(a => `<button class="card" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'md', 'disc', a.name)}<div class="t">${esc(a.name)}</div><div class="s">${esc(a.artist)}</div></button>`).join('')}</div>`
@@ -1136,14 +1310,13 @@ function vDetail(r) {
     const p = S.playlists.find(x => x.id === r.a); if (!p) { S.stack.pop(); return vMain(); }
     const tr = p.trackIds.map(id => S.byId.get(id)).filter(Boolean);
     S.ctx = { playlist: p };
-    return detail(p.name, `Playlist · ${tr.length} bài · ${totalTime(tr)}`,
-      tr.length ? groupCover(p.trackIds, 'lg', 'list', p.name) : `<div class="cover lg" style="${grad(p.name)}">${ic('list')}</div>`, tr,
+    return detail(p.name, `Playlist · ${tr.length} bài · ${totalTime(tr)}`, playlistCover(p, 'lg'), tr,
       { menu: 'plMenu', emptyMsg: 'Nhấn ⋯ ở một bài hát rồi chọn “Thêm vào playlist”.' });
   }
   if (r.v === 'artist') {
-    const tr = S.tracks.filter(t => t.artist === r.a).sort(byTitle);
-    return detail(r.a, `Nghệ sĩ · ${tr.length} bài`, groupCover(tr.map(t => t.id), 'lg round', 'user', r.a), tr,
-      { sub: t => t.album || t.artist });
+    const a = findArtist(r.a), tr = a.ids.map(id => S.byId.get(id)).sort(byTitle);
+    return detail(a.name, `Playlist nghệ sĩ · ${tr.length} bài · ${totalTime(tr)}`, artistCover(a, 'lg'), tr,
+      { menu: 'arMenu', sub: t => akey(t.artist) === a.key ? t.album || t.artist : t.artist });
   }
   if (r.v === 'album') {
     const tr = S.tracks.filter(t => t.album === r.a).sort((a, b) => (a.track || 999) - (b.track || 999) || byTitle(a, b));
@@ -1195,6 +1368,7 @@ function doAct(a) {
   else if (a === 'sort') { S.sort = S.sort === 'title' ? 'added' : 'title'; saveState(); render(); }
   else if (a === 'newPlaylist') createPlaylist();
   else if (a === 'plMenu') { const p = S.playlists.find(x => x.id === route().a); if (p) playlistMenu(p); }
+  else if (a === 'arMenu') artistMenu(findArtist(route().a));
   else if (a === 'hideInstall') { localStorage.setItem('gd_hideInstall', '1'); render(); }
   else if (a === 'help') showHelp();
   else if (a === 'info') showInfo();
@@ -1203,7 +1377,7 @@ function doAct(a) {
 
 function showHelp() {
   openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Cách đưa nhạc vào iPhone</div>
-    <p><b>Cách nhanh nhất (đồng bộ từ máy tính):</b> bỏ nhạc vào thư mục <b>music</b> trên máy tính, nháy đúp <b>them_nhac.bat</b>. Trong app: Thư viện → nút ☁ → đăng nhập (chỉ cần một lần). Từ đó, mỗi lần mở app hoặc kéo trang xuống, bài mới sẽ tự hiện.</p>
+    <p><b>Cách nhanh nhất (đồng bộ từ máy tính):</b> bỏ file nhạc vào thư mục <b>music</b> trên máy tính (chỉ cần đặt tên file là tên bài: nghệ sĩ và ảnh bìa được tự tìm), nháy đúp <b>them_nhac.bat</b>. Trong app: Thư viện → nút ☁ → đăng nhập (chỉ cần một lần). Từ đó, mỗi lần mở app hoặc kéo trang xuống, bài mới sẽ tự hiện. Tải lên xong có thể xóa nhạc trên máy tính; muốn xóa bài thì xóa ngay trong app.</p>
     <p style="margin-top:14px"><b>Hoặc nhập thủ công:</b></p>
     <p><b>1. Chép nhạc từ máy tính Windows lên iCloud Drive:</b> vào icloud.com → iCloud Drive (hoặc dùng app iCloud cho Windows) và tải các file MP3/M4A lên một thư mục, ví dụ “Nhac”.</p>
     <p><b>Cách khác:</b> tải file nhạc trực tiếp bằng Safari trên iPhone (file sẽ nằm trong app Tệp → Tải về), hoặc cắm cáp và dùng iTunes → Chia sẻ tệp.</p>
@@ -1236,6 +1410,7 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
     S.playlists = pls.sort((a, b) => a.createdAt - b.createdAt);
     S.artIds = new Set(await dbKeys('art')); // chỉ đọc khóa, chưa nạp ảnh
     S.have = new Set(await dbKeys('blobs'));
+    loadArtistImgs();
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
