@@ -41,14 +41,17 @@ const F = (() => {
   const dataAtom = (kind, payload) => atom('data', be32(kind), be32(0), payload);
   const mvhd = (ts, dur) => atom('mvhd', new Uint8Array(4), be32(0), be32(0), be32(ts), be32(dur), new Uint8Array(80));
   const hdlr = () => atom('hdlr', new Uint8Array(4), be32(0), latin1('mdir'), new Uint8Array(13));
-  function m4a({ title, artist, album, track = 1, art, moovLast = true, mdatSize = 50000, ts = 1000, dur = 2500 }) {
+  // dash: true -> M4A dạng DASH (nhãn "dash", sau moov là sidx / moof), như file tải từ YouTube / Google.
+  function m4a({ title, artist, album, track = 1, art, moovLast = true, mdatSize = 50000, ts = 1000, dur = 2500, dash = false, moofAfterMoov = false }) {
     const ilst = atom('ilst',
       atom('\xa9nam', dataAtom(1, enc8(title))), atom('\xa9ART', dataAtom(1, enc8(artist))),
       atom('\xa9alb', dataAtom(1, enc8(album))), atom('trkn', dataAtom(0, new Uint8Array([0, 0, 0, track, 0, 10, 0, 0]))),
       ...(art ? [atom('covr', dataAtom(14, art))] : []));
     const moov = atom('moov', mvhd(ts, dur), atom('udta', atom('meta', new Uint8Array(4), hdlr(), ilst)));
-    const ftyp = atom('ftyp', latin1('M4A '), be32(0), latin1('M4A isom'));
+    const ftyp = atom('ftyp', latin1(dash ? 'dash' : 'M4A '), be32(0), latin1(dash ? 'iso6mp41' : 'M4A isom'));
     const mdat = atom('mdat', new Uint8Array(mdatSize));
+    if (dash) return cat(ftyp, moov, atom('sidx', new Uint8Array(24)), atom('moof', new Uint8Array(16)), mdat);
+    if (moofAfterMoov) return cat(ftyp, moov, atom('moof', new Uint8Array(16)), mdat);
     return moovLast ? cat(ftyp, mdat, moov) : cat(ftyp, moov, mdat);
   }
   const file = (bytes, name, type) => new File([bytes], name, { type });

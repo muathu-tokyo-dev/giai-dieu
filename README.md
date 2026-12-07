@@ -72,11 +72,12 @@ Thư mục `music\` và `music-library\` nằm trong `.gitignore`: **nhạc khô
 **Khóa bí mật** (secret / service_role) thì **không bao giờ** được đưa vào repo; các script ở đây cũng không cần tới nó, vì chúng đăng nhập bằng tài khoản của bạn.
 
 ### Các script (chạy trên máy tính)
-Cài thư viện một lần: `py -m pip install mutagen pillow`
+Cài thư viện một lần: `py -m pip install mutagen pillow av` (`them_nhac.bat` tự cài nếu thiếu).
 
 **`tools/gan_anh_bia.py`**: chuẩn bị nhạc (MP3 và M4A) trong `music\`, ghi kết quả ra `music-library\`. File gốc không bị sửa.
 - tìm ảnh cùng tên (`.jpg`, `.jpeg`, `.png`) để gắn làm ảnh bìa. Tên ảnh khác chút ít về ký hiệu vẫn khớp, ví dụ `1% Bài.m4a` với `1_ Bài.jpg`;
 - lấy nghệ sĩ và tên bài từ tên file dạng `Nghệ sĩ - Tên bài`. Tên file không đúng dạng thì giữ thông tin có sẵn trong file;
+- **M4A dạng DASH** (thường gặp khi tải từ YouTube / Google; iPhone không phát được) được tự đóng gói lại thành M4A thường. Chỉ chép nguyên dữ liệu âm thanh, không mã hóa lại, nên chất lượng giữ nguyên. `tai_len.py` từ chối tải lên file DASH chưa được đóng gói lại;
 - báo lại bài thiếu ảnh, ảnh hỏng, tên file sai dạng, ảnh quá lớn, ảnh không khớp bài nào (lưu vào `music-library\bao-cao.txt`).
 
 **`tools/tai_len.py`**: tải `music-library\` lên Supabase.

@@ -112,3 +112,14 @@ test('readTags chỉ đọc một phần nhỏ của file lớn', async () => {
   eq((await readTags({ size: fm.size, name: fm.name, slice: (a, b) => { read += Math.min(b, fm.size) - a; return fm.slice(a, b); } })).title, 'M');
   ok(read < 100000, `M4A đọc quá nhiều: ${read} byte`);
 });
+
+test('readTags nhận ra M4A dạng DASH (iPhone không phát được)', async () => {
+  const dash = await readTags(F.file(F.m4a({ title: 'Bài DASH', artist: 'A', album: 'B', dash: true }), 'd.m4a', 'audio/mp4'));
+  eq(dash.title, 'Bài DASH', 'vẫn đọc được tên bài'); eq(dash.fragmented, true, 'nhãn dash');
+  const moof = await readTags(F.file(F.m4a({ title: 'X', artist: 'A', album: 'B', moofAfterMoov: true }), 'm.m4a', 'audio/mp4'));
+  eq(moof.fragmented, true, 'có khối moof sau moov');
+  for (const opts of [{ moovLast: true }, { moovLast: false }]) {
+    const ok_ = await readTags(F.file(F.m4a({ title: 'Y', artist: 'A', album: 'B', ...opts }), 'n.m4a', 'audio/mp4'));
+    eq(ok_.fragmented, undefined, 'M4A thường không bị coi là DASH: ' + JSON.stringify(opts));
+  }
+});

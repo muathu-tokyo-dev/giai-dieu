@@ -31,6 +31,40 @@ def m4a_bytes(seconds=3):
     return atom(b'ftyp', b'M4A ', bytes(4), b'M4A isom') + atom(b'mdat', bytes(5000)) + moov
 
 
+def dash_m4a(path, seconds=2, title=None):
+    """M4A dạng DASH thật (AAC, có các khối moof) như file tải từ YouTube / Google. Cần PyAV."""
+    import av, math
+    opts = {'movflags': 'frag_keyframe+empty_moov+default_base_moof', 'brand': 'dash', 'frag_duration': '500000'}
+    with av.open(str(path), 'w', format='mp4', options=opts) as o:
+        s = o.add_stream('aac', rate=44100, layout='stereo')
+        n, t = 1024, 0
+        for _ in range(int(seconds * 44100 / n)):
+            f = av.AudioFrame(format='fltp', layout='stereo', samples=n)
+            data = struct.pack(f'<{n}f', *[0.2 * math.sin(2 * math.pi * 440 * (t + k) / 44100) for k in range(n)])
+            for pl in f.planes:
+                pl.update(data + bytes(pl.buffer_size - len(data)))
+            f.sample_rate, f.pts = 44100, t
+            t += n
+            for pkt in s.encode(f):
+                o.mux(pkt)
+        for pkt in s.encode(None):
+            o.mux(pkt)
+    if title:
+        m = MP4(path); m.add_tags() if m.tags is None else None; m.tags['©nam'] = [title]; m.save()
+
+
+def audio_packets(path):
+    """(số gói âm thanh, mã băm nội dung các gói): để kiểm tra đóng gói lại không làm đổi âm thanh."""
+    import av
+    with av.open(str(path)) as c:
+        s = c.streams.audio[0]
+        h, n = hashlib.sha256(), 0
+        for pkt in c.demux(s):
+            if pkt.size:
+                h.update(bytes(pkt)); n += 1
+        return n, h.hexdigest()
+
+
 def image(fmt='JPEG', size=(1200, 1200), mode='RGB', color=(200, 30, 60)):
     out = io.BytesIO()
     Image.new(mode, size, color if mode == 'RGB' else color + (128,)).save(out, fmt)
@@ -116,6 +150,29 @@ class GanAnhBiaTest(TempDir):
         code, out = run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib')])
         self.assertIn('Bài thiếu ảnh bìa (2)', out)
         self.assertIn('Ảnh không khớp tên bài nào (có thể gõ sai tên?) (1):\n  - Bai 1.jpg', out)
+
+    def test_m4a_dash_duoc_dong_goi_lai_giu_nguyen_am_thanh(self):
+        m = self.tmp / 'music'; m.mkdir()
+        dash_m4a(m / 'Tải từ YouTube.m4a', title='Bài DASH')
+        (m / 'Tải từ YouTube.jpg').write_bytes(image())
+        self.assertTrue(gan_anh_bia.is_fragmented(m / 'Tải từ YouTube.m4a'))
+        before = md5_tree(m)
+        code, out = run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib')])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(md5_tree(m), before, 'file gốc bị sửa')
+        res = self.tmp / 'lib' / 'Tải từ YouTube.m4a'
+        self.assertFalse(gan_anh_bia.is_fragmented(res), 'kết quả vẫn là DASH')
+        brand, names = gan_anh_bia.mp4_layout(res)
+        self.assertEqual(brand, 'M4A'); self.assertNotIn('moof', names)
+        self.assertEqual(audio_packets(res), audio_packets(m / 'Tải từ YouTube.m4a'), 'dữ liệu âm thanh bị thay đổi')
+        f = MP4(res)
+        self.assertEqual(f.tags['©nam'], ['Bài DASH'], 'mất tên bài có sẵn trong file')
+        self.assertEqual(f.tags['covr'][0].imageformat, MP4Cover.FORMAT_JPEG)
+        self.assertAlmostEqual(f.info.length, 2, delta=0.2)
+        self.assertIn('M4A dạng DASH đã đóng gói lại thành M4A thường', out)
+        first = md5_tree(self.tmp / 'lib')
+        run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib')])
+        self.assertEqual(md5_tree(self.tmp / 'lib'), first, 'chạy lại phải ra đúng file cũ (để không tải lên lại)')
 
     def test_dry_run_khong_ghi_gi(self):
         m = self.make_music()
@@ -251,6 +308,14 @@ class TaiLenTest(TempDir):
         uploaded = {'zz-ban-sao.mp3', 'Đen Vâu - Bài Này Chill Phết.mp3'} & set(self.rows())
         self.assertEqual(len(uploaded), 1)
         self.assertIn('Trùng nội dung với bài đã có (bỏ qua) (1)', out)
+
+    def test_tu_choi_m4a_dash(self):
+        dash_m4a(self.lib / 'chua-dong-goi.m4a')
+        code, out = self.upload()
+        self.assertEqual(code, 1, 'phải báo lỗi')
+        self.assertIn('M4A dạng DASH, iPhone không phát được (bỏ qua)', out)
+        self.assertNotIn('chua-dong-goi.m4a', self.rows())
+        self.assertEqual(len(self.fake.rows), 3, 'các bài khác vẫn phải được tải lên')
 
     def test_file_qua_lon(self):
         with mock.patch.object(tai_len, 'MAX_FILE', 30000):

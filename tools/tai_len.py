@@ -33,7 +33,7 @@ except ImportError:
     sys.exit('Thiếu thư viện. Cài bằng lệnh:  py -m pip install mutagen pillow')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from gan_anh_bia import parse_name  # noqa: E402  (cùng cách đọc tên file "Nghệ sĩ - Tên bài")
+from gan_anh_bia import is_fragmented, parse_name  # noqa: E402  (cùng cách đọc tên file "Nghệ sĩ - Tên bài")
 
 HERE = Path(__file__).resolve().parent.parent           # thư mục giai-dieu
 CONFIG = HERE / 'supabase' / 'config.json'
@@ -250,7 +250,7 @@ def main(argv=None):
     by_sha = {r['sha256']: r for r in remote}
     local = sorted(p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in MIME)
 
-    added, updated, same, dup, too_big, no_cover, errors = [], [], [], [], [], [], []
+    added, updated, same, dup, too_big, no_cover, errors, dash = [], [], [], [], [], [], [], []
     sent = 0
     seen = set()
     for i, path in enumerate(local, 1):
@@ -264,6 +264,8 @@ def main(argv=None):
                 same.append(src); continue
             if not old and digest in by_sha:
                 dup.append((src, by_sha[digest]['source_name'])); continue
+            if path.suffix.lower() == '.m4a' and is_fragmented(path):
+                dash.append(src); continue               # iPhone không phát được: phải đóng gói lại trước
             if size > MAX_FILE:
                 too_big.append((src, size)); continue
             info, art = read_track(path)
@@ -334,6 +336,8 @@ def main(argv=None):
 
     section('Bài không có ảnh bìa', no_cover)
     section('Trùng nội dung với bài đã có (bỏ qua)', dup, lambda x: f'{x[0]}  = {x[1]}')
+    section('M4A dạng DASH, iPhone không phát được (bỏ qua). Chạy them_nhac.bat hoặc py tools/gan_anh_bia.py '
+            'để đóng gói lại thành M4A thường rồi tải lên', dash)
     section('File lớn hơn 50 MB, gói Free không nhận (bỏ qua)', too_big, lambda x: f'{x[0]}  ({mb(x[1])})')
     if args.prune:
         section('Đã xóa trên Supabase vì không còn trong thư mục' if not args.dry_run else 'Sẽ xóa trên Supabase (--prune)',
@@ -342,7 +346,7 @@ def main(argv=None):
         section('Có trên Supabase nhưng không còn trong thư mục (thêm --prune để xóa)', [r['source_name'] for r in gone])
     section('Lỗi', errors, lambda x: f'{x[0]}: {x[1]}')
     print('\n'.join(lines))
-    return 1 if errors else 0
+    return 1 if errors or dash else 0
 
 
 if __name__ == '__main__':

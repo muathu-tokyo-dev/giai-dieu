@@ -6,17 +6,19 @@ Với mỗi file MP3 / M4A trong thư mục nhạc:
     ví dụ "1% Battery Girl.m4a" và "1_ Battery Girl.jpg";
   - lấy nghệ sĩ và tên bài từ tên file dạng "Nghệ sĩ - Tên bài". Nếu tên file không đúng dạng
     thì giữ tên bài / nghệ sĩ đã có sẵn trong file (nếu có), và báo lại;
+  - M4A dạng phát trực tuyến (DASH, thường gặp khi tải từ YouTube / Google) được đóng gói lại thành
+    M4A thường vì iPhone (Safari) không phát được dạng DASH. Dữ liệu âm thanh giữ nguyên, không giảm chất lượng;
   - ghi bản đã sửa sang thư mục kết quả, giữ nguyên cấu trúc thư mục con. File gốc không bị sửa.
 Các thông tin khác đã có sẵn trong file (album, năm, thể loại, …) được giữ nguyên.
 Cuối cùng in báo cáo và lưu vào bao-cao.txt trong thư mục kết quả.
 
-Cần thư viện mutagen:   py -m pip install mutagen
+Cần thư viện:   py -m pip install mutagen av     (av = PyAV, chỉ cần khi có file M4A dạng DASH)
 Cách dùng (từ thư mục giai-dieu):
     py tools/gan_anh_bia.py                    # đọc music\\, ghi ra music-library\\
     py tools/gan_anh_bia.py --input D:\\Nhac --output D:\\Nhac-da-gan-anh
     py tools/gan_anh_bia.py --dry-run          # chỉ báo cáo, không ghi file nào
 """
-import argparse, os, re, shutil, sys, unicodedata
+import argparse, os, re, shutil, struct, sys, unicodedata
 from pathlib import Path
 
 try:
@@ -103,6 +105,60 @@ def tag_m4a(path, artist, title, keep_existing, img_data, img_mime):
     f.save()
 
 
+def mp4_layout(path):
+    """(nhãn chính trong ftyp, tập tên các khối cấp cao nhất) của file MP4 / M4A. Chỉ đọc phần đầu mỗi khối."""
+    brand, names = '', set()
+    with open(path, 'rb') as f:
+        size, pos = os.fstat(f.fileno()).st_size, 0
+        while pos + 8 <= size and len(names) < 1000:
+            f.seek(pos)
+            h = f.read(16)
+            n, t = struct.unpack('>I4s', h[:8])
+            t = t.decode('latin1')
+            if n == 1 and len(h) >= 16:
+                n = struct.unpack('>Q', h[8:16])[0]
+            elif n == 0:
+                n = size - pos
+            if pos == 0 and t == 'ftyp':
+                brand = h[8:12].decode('latin1').strip()
+            names.add(t)
+            if n < 8:
+                break
+            pos += n
+    return brand, names
+
+
+def is_fragmented(path):
+    """M4A dạng DASH / phát trực tuyến (có các khối 'moof'): Safari trên iPhone thường không phát được."""
+    brand, names = mp4_layout(path)
+    return brand == 'dash' or 'moof' in names
+
+
+def remux_m4a(src, dst):
+    """Đóng gói lại M4A dạng DASH thành M4A thường. Chép nguyên các gói âm thanh, KHÔNG mã hóa lại."""
+    try:
+        import av
+    except ImportError:
+        raise RuntimeError('file M4A dạng DASH (tải từ YouTube / Google), cần thư viện PyAV để chuyển sang '
+                           'M4A thường cho iPhone phát được. Cài bằng lệnh:  py -m pip install av') from None
+    with av.open(str(src)) as i, av.open(str(dst), 'w', format='ipod', options={'movflags': 'faststart'}) as o:
+        s_in = i.streams.audio[0]
+        s_out = o.add_stream_from_template(s_in)
+        for pkt in i.demux(s_in):
+            if pkt.dts is None:                          # gói rỗng báo hết luồng
+                continue
+            pkt.stream = s_out
+            o.mux(pkt)
+    old = MP4(src).tags                                  # giữ lại thông tin bài có sẵn trong file gốc
+    if old:
+        f = MP4(dst)
+        if f.tags is None:
+            f.add_tags()
+        for k, v in old.items():
+            f.tags[k] = v
+        f.save()
+
+
 def scan(src):
     """Tìm file nhạc và ảnh. Trả về (danh sách nhạc, ảnh theo khóa chính xác, ảnh theo khóa lỏng, số file nhạc khác)."""
     music, exact, loose, other = [], {}, {}, 0
@@ -149,7 +205,7 @@ def main(argv=None):
         sys.exit('Thư mục kết quả phải nằm ngoài thư mục nhạc gốc (và ngược lại).')
 
     music, exact, loose, other_audio = scan(src)
-    done, no_art, bad_name, bad_img, big_img, errors = [], [], [], [], [], []
+    done, no_art, bad_name, bad_img, big_img, errors, remuxed = [], [], [], [], [], [], []
     used_images = set()
     for song in music:
         rel = song.relative_to(src)
@@ -168,12 +224,19 @@ def main(argv=None):
             elif len(img_data) > BIG_IMAGE:
                 big_img.append((img.relative_to(src), len(img_data)))
 
+        try:
+            dash = song.suffix.lower() == '.m4a' and is_fragmented(song)
+        except (OSError, struct.error):
+            dash = False                                 # file hỏng: để bước gắn thẻ báo lỗi
         if not args.dry_run:
             out = dst / rel
             tmp = out.with_name(out.name + '.tmp')
             try:
                 out.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(song, tmp)                  # chỉ sửa bản sao, không đụng file gốc
+                if dash:
+                    remux_m4a(song, tmp)                 # DASH -> M4A thường, ghi thẳng ra bản sao
+                else:
+                    shutil.copy2(song, tmp)              # chỉ sửa bản sao, không đụng file gốc
                 tagger = tag_m4a if song.suffix.lower() == '.m4a' else tag_mp3
                 tagger(tmp, artist, title, not artist, img_data, img_mime)
                 os.replace(tmp, out)
@@ -181,6 +244,8 @@ def main(argv=None):
                 errors.append((rel, str(e).strip() or 'không đọc được thông tin trong file, file có thể bị hỏng'))
                 tmp.unlink(missing_ok=True)
                 continue
+        if dash:
+            remuxed.append(rel)
         done.append(rel)
         if not artist:
             bad_name.append(rel)
@@ -198,6 +263,7 @@ def main(argv=None):
         if items:
             lines.extend(['', f'{title} ({len(items)}):'] + [f'  - {fmt(x)}' for x in items])
 
+    section('M4A dạng DASH đã đóng gói lại thành M4A thường để iPhone phát được (giữ nguyên chất lượng)', remuxed)
     section('Bài thiếu ảnh bìa', no_art)
     section('Ảnh hỏng hoặc không phải JPG/PNG thật (đã bỏ qua)', bad_img)
     section('Tên file không đúng dạng "Nghệ sĩ - Tên bài" (giữ tên bài / nghệ sĩ có sẵn trong file, nếu có)', bad_name)

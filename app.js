@@ -233,7 +233,7 @@ async function saveTrack(t) { await dbPut('tracks', t); }
 async function importFiles(files) {
   files = Array.from(files);
   if (!files.length) return;
-  let added = 0, skipped = 0, failed = 0;
+  let added = 0, skipped = 0, failed = 0, dash = 0;
   const known = new Set(S.tracks.map(t => norm(t.title) + '|' + norm(t.artist) + '|' + t.size));
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -242,6 +242,7 @@ async function importFiles(files) {
     try {
       if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|wav|flac|aiff?|ogg|opus)$/i.test(f.name)) { skipped++; continue; }
       const tag = await readTags(f); // chỉ đọc phần đầu file, không nạp cả file vào RAM
+      if (tag.fragmented) { dash++; continue; } // M4A dạng DASH: iPhone không phát được
       const key = norm(tag.title) + '|' + norm(tag.artist) + '|' + f.size;
       if (known.has(key)) { skipped++; continue; }
       let duration = tag.duration || 0;
@@ -266,7 +267,8 @@ async function importFiles(files) {
   let msg = `Đã thêm ${added} bài`;
   if (skipped) msg += `, bỏ qua ${skipped} (trùng hoặc không phải nhạc)`;
   if (failed) msg += `, lỗi ${failed}`;
-  toast(msg, 3500);
+  if (dash) msg += `. ${dash} file M4A dạng DASH (tải từ YouTube/Google) iPhone không phát được: hãy thêm qua them_nhac.bat trên máy tính để tự chuyển định dạng`;
+  toast(msg, dash ? 7000 : 3500);
   if (added && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
 }

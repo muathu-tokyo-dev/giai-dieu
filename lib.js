@@ -157,14 +157,22 @@ const MAX_TAG = 32 * 1048576; // bỏ qua thẻ lớn bất thường
 
 async function readMP4(file) {
   const size = file.size;
-  let p = 0;
+  let p = 0, dash = false;
   for (let n = 0; n < 1000 && p + 8 <= size; n++) {
     const h = await readSlice(file, p, Math.min(size, p + 16));
     let len = u32(h, 0); const type = bstr(h, 4, 4);
     if (len === 1) len = u32(h, 8) * 4294967296 + u32(h, 12);
     else if (len === 0) len = size - p;
     if (len < 8) break;
-    if (type === 'moov') return len > MAX_TAG ? {} : parseMP4(await readSlice(file, p, Math.min(size, p + len)));
+    if (p === 0 && type === 'ftyp') dash = bstr(h, 8, 4) === 'dash';
+    if (type === 'moov') {
+      const t = len > MAX_TAG ? {} : parseMP4(await readSlice(file, p, Math.min(size, p + len)));
+      // M4A dạng DASH (thường gặp khi tải từ YouTube / Google): sau "moov" là các khối "sidx" / "moof".
+      // Safari trên iPhone không phát được dạng này.
+      const next = p + len + 8 <= size ? bstr(await readSlice(file, p + len + 4, p + len + 8), 0, 4) : '';
+      if (dash || next === 'moof' || next === 'sidx') t.fragmented = true;
+      return t;
+    }
     p += len;
   }
   return {};

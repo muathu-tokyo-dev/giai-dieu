@@ -58,6 +58,13 @@ test('[app] nhập nhạc: đọc thẻ, bỏ file trùng và file không phải
   files.ids = by;
 });
 
+test('[app] nhập M4A dạng DASH: bỏ qua và báo rõ lý do', async () => {
+  const n = S().tracks.length;
+  await w.importFiles([F.file(F.m4a({ title: 'Bài DASH', artist: 'A', album: 'B', dash: true }), 'dash.m4a', 'audio/mp4')]);
+  eq(S().tracks.length, n, 'không được thêm file DASH');
+  ok(w.document.querySelector('#toast').textContent.includes('DASH'), 'thông báo: ' + w.document.querySelector('#toast').textContent);
+});
+
 test('[app] file nhạc được lưu đủ và đúng loại trong IndexedDB', async () => {
   for (const [t, f] of [['Lạc Trôi', files.a], ['Bài Này Chill Phết', files.b], ['Hãy Trao Cho Anh', files.c]]) {
     const b = await dbGet('blobs', files.ids[t].id);
