@@ -1,0 +1,11 @@
+# Nhạc của bạn: KHÔNG đưa lên GitHub (repo và trang GitHub Pages là công khai).
+music/
+music-library/
+
+# Thông tin đăng nhập Supabase dùng cho script trên máy tính.
+.env
+
+# File tạm của Python và của script.
+__pycache__/
+*.pyc
+*.tmp

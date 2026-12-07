@@ -39,3 +39,57 @@ Nhạc từ Apple Music có DRM nên không dùng được.
 - **Dung lượng:** iOS 16 giới hạn bộ nhớ cho web app, khoảng 1 GB hoặc hơn tùy máy. Nút ⓘ trong Thư viện cho biết dung lượng đang dùng.
 - **Xóa app khỏi màn hình chính sẽ xóa luôn nhạc đã thêm vào app.** File gốc trong iCloud hoặc app Tệp vẫn còn.
 - **Khi cập nhật code:** tăng số phiên bản trong `sw.js` (ví dụ `giaidieu-v1` → `giaidieu-v2`), rồi chạy `git add -A`, `git commit -m "mô tả thay đổi"` và `git push`. Sau khoảng 1 phút, đóng hẳn app trên iPhone rồi mở lại (có thể cần mở lại 2 lần) để nhận bản mới.
+
+## Đưa nhạc lên Supabase (đang làm: app chưa đồng bộ được, mới có phần cài đặt và script)
+Thay vì nhập nhạc thủ công qua iCloud Drive, nhạc sẽ được lưu ở một kho **riêng tư** trên Supabase (gói Free: 1 GB, khoảng 150–200 bài). App sẽ đăng nhập rồi tự tải bài mới về máy.
+
+```
+music\  →  tools/gan_anh_bia.py  →  music-library\  →  tools/tai_len.py  →  Supabase (kho riêng tư)
+```
+Thư mục `music\` và `music-library\` nằm trong `.gitignore`: **nhạc không bao giờ được đưa lên GitHub** (repo và trang GitHub Pages là công khai).
+
+### Cài đặt Supabase (làm một lần)
+1. Vào project trên [supabase.com](https://supabase.com) → **SQL Editor** → **New query** → dán toàn bộ file `supabase/setup.sql` → **Run**.
+   File này tạo bảng danh sách bài `tracks`, kho file riêng tư `library` và quy tắc "mỗi tài khoản chỉ thấy nhạc của mình". Chạy lại nhiều lần vẫn an toàn.
+2. **Authentication → Users → Add user → Create new user**: tạo tài khoản của bạn (email + mật khẩu), đánh dấu *Auto Confirm User*.
+3. **Authentication → Sign In / Providers**: **tắt "Allow new users to sign up"**, để người lạ không tự tạo tài khoản rồi dùng hết dung lượng của bạn.
+4. Chép `.env.example` thành `.env` và điền email (mật khẩu có thể bỏ trống, script sẽ hỏi).
+5. Kiểm tra: `py tools/kiem_tra_supabase.py`. Script chỉ đọc, báo ✓ / ✗ cho từng mục bảo mật và cách sửa.
+
+**Về các khóa:** `supabase/config.json` chứa URL và **khóa công khai** (publishable): được phép nằm trong web app và trên GitHub, vì không đăng nhập thì không đọc được gì.
+**Khóa bí mật** (secret / service_role) thì **không bao giờ** được đưa vào repo; các script ở đây cũng không cần tới nó, vì chúng đăng nhập bằng tài khoản của bạn.
+
+### Các script (chạy trên máy tính)
+Cài thư viện một lần: `py -m pip install mutagen pillow`
+
+**`tools/gan_anh_bia.py`**: chuẩn bị nhạc (MP3 và M4A) trong `music\`, ghi kết quả ra `music-library\`. File gốc không bị sửa.
+- tìm ảnh cùng tên (`.jpg`, `.jpeg`, `.png`) để gắn làm ảnh bìa. Tên ảnh khác chút ít về ký hiệu vẫn khớp, ví dụ `1% Bài.m4a` với `1_ Bài.jpg`;
+- lấy nghệ sĩ và tên bài từ tên file dạng `Nghệ sĩ - Tên bài`. Tên file không đúng dạng thì giữ thông tin có sẵn trong file;
+- báo lại bài thiếu ảnh, ảnh hỏng, tên file sai dạng, ảnh quá lớn, ảnh không khớp bài nào (lưu vào `music-library\bao-cao.txt`).
+
+**`tools/tai_len.py`**: tải `music-library\` lên Supabase.
+- đọc tên bài / nghệ sĩ / album / thời lượng / ảnh bìa ngay trong file; ảnh bìa được thu nhỏ còn 600×600 để app hiện Thư viện nhanh mà không phải tải cả bài;
+- chạy lại bao nhiêu lần cũng được: bài không đổi thì bỏ qua, bài đã sửa thì cập nhật, file trùng nội dung thì bỏ qua;
+- `--dry-run` để xem trước, `--prune` để xóa trên Supabase những bài đã xóa khỏi thư mục.
+
+```
+py tools/gan_anh_bia.py
+py tools/tai_len.py --dry-run
+py tools/tai_len.py
+```
+
+## Kiểm thử (dành cho người sửa code)
+Code web app chia làm 2 file: `lib.js` chứa các hàm đọc thông tin bài hát và tiện ích, còn `app.js` chứa giao diện, trình phát và cơ sở dữ liệu.
+Test nằm trong thư mục `tests/`. Cần Python 3 và Edge (hoặc Chrome):
+
+```
+py tests/run.py            # chạy toàn bộ test
+py tests/run.py --web      # chỉ test web app
+py tests/run.py --python   # chỉ test các script Python
+py tests/run.py --serve    # mở trang test web app để xem trực tiếp trong trình duyệt
+```
+
+- **Web app** (chạy trong trình duyệt headless): unit test cho `lib.js` (đọc thẻ ID3/M4A, thời lượng, tên file, tìm kiếm không dấu) và test tích hợp chạy app thật (nhập nhạc, lưu trữ, ảnh bìa, tìm kiếm, playlist, phát nhạc, hẹn giờ, xóa bài, mở lại app).
+- **Script Python**: chạy với một máy chủ Supabase **giả** (`tests/fake_supabase.py`), không đụng tới project thật. Việc kiểm tra quy tắc phân quyền trên project thật do `tools/kiem_tra_supabase.py` đảm nhận.
+
+File nhạc và ảnh dùng để test do code tự tạo ra, không cần file thật.

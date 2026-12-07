@@ -1,0 +1,335 @@
+"""Test cho tools/gan_anh_bia.py và tools/tai_len.py.   Chạy:  py -m unittest discover -s tests -v"""
+import contextlib, hashlib, io, json, os, shutil, struct, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tests'))
+
+from PIL import Image                                          # noqa: E402
+from mutagen.id3 import ID3, TIT2, TPE1, TALB                  # noqa: E402
+from mutagen.mp4 import MP4, MP4Cover                          # noqa: E402
+import gan_anh_bia, kiem_tra_supabase, tai_len                 # noqa: E402
+from fake_supabase import FakeSupabase, KEY                    # noqa: E402
+
+FRAME = b'\xff\xfb\x90\x00' + bytes(413)                       # khung MP3 128 kbps, 44.1 kHz
+
+
+def mp3_bytes(frames=200):
+    return FRAME * frames
+
+
+def m4a_bytes(seconds=3):
+    def atom(t, *kids):
+        b = b''.join(kids)
+        return struct.pack('>I', 8 + len(b)) + t + b
+    mvhd = atom(b'mvhd', bytes(12), struct.pack('>II', 1000, seconds * 1000), bytes(80))
+    mdhd = atom(b'mdhd', bytes(12), struct.pack('>II', 44100, 44100 * seconds), bytes(4))
+    hdlr = atom(b'hdlr', bytes(8), b'soun', bytes(13))
+    moov = atom(b'moov', mvhd, atom(b'trak', atom(b'mdia', mdhd, hdlr)))
+    return atom(b'ftyp', b'M4A ', bytes(4), b'M4A isom') + atom(b'mdat', bytes(5000)) + moov
+
+
+def image(fmt='JPEG', size=(1200, 1200), mode='RGB', color=(200, 30, 60)):
+    out = io.BytesIO()
+    Image.new(mode, size, color if mode == 'RGB' else color + (128,)).save(out, fmt)
+    return out.getvalue()
+
+
+def md5_tree(folder):
+    return {p.relative_to(folder).as_posix(): hashlib.md5(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob('*')) if p.is_file()}
+
+
+def run(main, argv):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main(argv)
+    return code, out.getvalue()
+
+
+class TempDir(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='giaidieu-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+
+# ======================================================================
+class GanAnhBiaTest(TempDir):
+    def make_music(self):
+        m = self.tmp / 'music'
+        (m / 'Album X').mkdir(parents=True)
+        (m / 'Sơn Tùng M-TP - Lạc Trôi.mp3').write_bytes(mp3_bytes())
+        (m / 'Sơn Tùng M-TP - Lạc Trôi.jpg').write_bytes(image())
+        # M4A tên không đúng dạng, đã có tên bài trong file; ảnh bị đổi "%" thành "_" khi lưu
+        p = m / '1% Battery Girl (feat. ChiliChill).m4a'
+        p.write_bytes(m4a_bytes())
+        f = MP4(p); f.add_tags(); f.tags['\xa9nam'] = ['Battery Girl']; f.save()
+        (m / '1_ Battery Girl (feat. ChiliChill).jpg').write_bytes(image())
+        (m / 'Vũ - Lạ Lùng.m4a').write_bytes(m4a_bytes())                     # thiếu ảnh
+        (m / 'Album X' / '01 - Đen Vâu - Bài Này Chill Phết.mp3').write_bytes(mp3_bytes())
+        (m / 'Album X' / '01 - Đen Vâu - Bài Này Chill Phết.PNG').write_bytes(image('PNG', (300, 300), 'RGBA'))
+        return m
+
+    def test_gan_anh_mp3_va_m4a(self):
+        m = self.make_music(); before = md5_tree(m)
+        code, out = run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib')])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(md5_tree(m), before, 'file gốc bị sửa')
+        lib = self.tmp / 'lib'
+
+        t = ID3(lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3')
+        self.assertEqual((str(t['TPE1']), str(t['TIT2'])), ('Sơn Tùng M-TP', 'Lạc Trôi'))
+        self.assertEqual(t.getall('APIC')[0].mime, 'image/jpeg')
+        self.assertEqual(t.version[:2], (2, 3))
+
+        t = ID3(lib / 'Album X' / '01 - Đen Vâu - Bài Này Chill Phết.mp3')
+        self.assertEqual((str(t['TPE1']), str(t['TIT2'])), ('Đen Vâu', 'Bài Này Chill Phết'))
+        self.assertEqual(t.getall('APIC')[0].mime, 'image/png')
+
+        f = MP4(lib / '1% Battery Girl (feat. ChiliChill).m4a')
+        self.assertEqual(f.tags['\xa9nam'], ['Battery Girl'], 'phải giữ tên bài có sẵn khi tên file sai dạng')
+        self.assertNotIn('\xa9ART', f.tags)
+        self.assertEqual(f.tags['covr'][0].imageformat, MP4Cover.FORMAT_JPEG, 'ảnh "1_" phải khớp với bài "1%"')
+
+        f = MP4(lib / 'Vũ - Lạ Lùng.m4a')
+        self.assertEqual((f.tags['\xa9ART'], f.tags['\xa9nam']), (['Vũ'], ['Lạ Lùng']))
+        self.assertNotIn('covr', f.tags)
+
+        self.assertIn('Đã xử lý 4/4 file nhạc', out)
+        self.assertIn('Bài thiếu ảnh bìa (1):\n  - Vũ - Lạ Lùng.m4a', out)
+        self.assertIn('1% Battery Girl (feat. ChiliChill).m4a', out.split('Tên file không đúng dạng')[1])
+        self.assertNotIn('Ảnh không khớp', out)
+        self.assertTrue((lib / 'bao-cao.txt').is_file())
+
+    def test_chay_lai_cho_cung_ket_qua(self):
+        m = self.make_music(); args = ['--input', str(m), '--output', str(self.tmp / 'lib')]
+        run(gan_anh_bia.main, args); first = md5_tree(self.tmp / 'lib')
+        run(gan_anh_bia.main, args)
+        self.assertEqual(md5_tree(self.tmp / 'lib'), first)
+
+    def test_khop_long_bi_mo_ho_thi_khong_gan(self):
+        m = self.tmp / 'music'; m.mkdir()
+        (m / 'Bai%1.mp3').write_bytes(mp3_bytes()); (m / 'Bai_1.mp3').write_bytes(mp3_bytes())
+        (m / 'Bai 1.jpg').write_bytes(image())
+        code, out = run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib')])
+        self.assertIn('Bài thiếu ảnh bìa (2)', out)
+        self.assertIn('Ảnh không khớp tên bài nào (có thể gõ sai tên?) (1):\n  - Bai 1.jpg', out)
+
+    def test_dry_run_khong_ghi_gi(self):
+        m = self.make_music()
+        code, out = run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib'), '--dry-run'])
+        self.assertFalse((self.tmp / 'lib').exists())
+        self.assertIn('chạy thử', out)
+
+
+# ======================================================================
+class TaiLenTest(TempDir):
+    EMAIL, PASSWORD = 'ban@example.com', 'mat-khau-dai-123'
+
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeSupabase(); self.addCleanup(self.fake.close)
+        self.uid = self.fake.add_user(self.EMAIL, self.PASSWORD)
+        self.cfg = self.tmp / 'config.json'
+        self.cfg.write_text(json.dumps({'url': self.fake.url, 'publishableKey': KEY, 'bucket': 'library'}), encoding='utf-8')
+        self.env = self.tmp / '.env'
+        self.env.write_text(f'SUPABASE_EMAIL={self.EMAIL}\nSUPABASE_PASSWORD="{self.PASSWORD}"\n', encoding='utf-8')
+        patcher = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith('SUPABASE_')}, clear=True)
+        patcher.start(); self.addCleanup(patcher.stop)
+
+        self.lib = self.tmp / 'lib'; (self.lib / 'Album').mkdir(parents=True)
+        a = self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3'; a.write_bytes(mp3_bytes(400))
+        t = ID3(); t.add(TIT2(encoding=3, text='Lạc Trôi')); t.add(TPE1(encoding=3, text='Sơn Tùng M-TP'))
+        t.add(TALB(encoding=3, text='m-tp M-TP'))
+        from mutagen.id3 import APIC, TRCK
+        t.add(TRCK(encoding=3, text='3/12')); t.add(APIC(encoding=3, mime='image/jpeg', type=3, desc='', data=image()))
+        t.save(a, v2_version=3)
+        b = self.lib / 'Album' / 'Battery Girl.m4a'; b.write_bytes(m4a_bytes(3))
+        f = MP4(b); f.add_tags(); f.tags['\xa9nam'] = ['Battery Girl']; f.tags['trkn'] = [(1, 10)]
+        f.tags['covr'] = [MP4Cover(image('PNG', (800, 400), 'RGBA'), MP4Cover.FORMAT_PNG)]; f.save()
+        (self.lib / 'Đen Vâu - Bài Này Chill Phết.mp3').write_bytes(mp3_bytes(100))   # không thẻ, không ảnh
+        (self.lib / 'bao-cao.txt').write_text('không phải nhạc', encoding='utf-8')
+
+    def upload(self, *extra):
+        return run(tai_len.main, ['--dir', str(self.lib), '--config', str(self.cfg), '--env-file', str(self.env), *extra])
+
+    def rows(self):
+        return {r['source_name']: r for r in self.fake.rows}
+
+    def storage_posts(self):
+        return [p for m, p in self.fake.log if m == 'POST' and p.startswith('/storage/')]
+
+    def test_tai_len_lan_dau(self):
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        rows = self.rows()
+        self.assertEqual(sorted(rows), ['Album/Battery Girl.m4a', 'Sơn Tùng M-TP - Lạc Trôi.mp3', 'Đen Vâu - Bài Này Chill Phết.mp3'])
+
+        r = rows['Sơn Tùng M-TP - Lạc Trôi.mp3']
+        self.assertEqual((r['title'], r['artist'], r['album'], r['track_no'], r['mime']), ('Lạc Trôi', 'Sơn Tùng M-TP', 'm-tp M-TP', 3, 'audio/mpeg'))
+        self.assertAlmostEqual(r['duration'], 400 * 1152 / 44100, places=1)
+        src = (self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3').read_bytes()
+        self.assertEqual(r['sha256'], hashlib.sha256(src).hexdigest())
+        self.assertEqual(r['audio_path'], f'{self.uid}/music/{r["id"]}.mp3')
+        self.assertEqual(self.fake.objects[('library', r['audio_path'])], (src, 'audio/mpeg'), 'file nhạc trên kho khác bản gốc')
+        cover, mime = self.fake.objects[('library', r['cover_path'])]
+        img = Image.open(io.BytesIO(cover))
+        self.assertEqual((mime, img.format, img.size), ('image/jpeg', 'JPEG', (600, 600)), 'ảnh bìa phải thu nhỏ còn 600x600')
+
+        r = rows['Album/Battery Girl.m4a']
+        self.assertEqual((r['title'], r['artist'], r['track_no'], r['mime']), ('Battery Girl', '', 1, 'audio/mp4'))
+        self.assertAlmostEqual(r['duration'], 3, places=2)
+        img = Image.open(io.BytesIO(self.fake.objects[('library', r['cover_path'])][0]))
+        self.assertEqual((img.mode, img.size), ('RGB', (600, 300)), 'ảnh PNG trong suốt phải đổi sang JPEG, giữ tỉ lệ')
+
+        r = rows['Đen Vâu - Bài Này Chill Phết.mp3']
+        self.assertEqual((r['title'], r['artist'], r['cover_path']), ('Bài Này Chill Phết', 'Đen Vâu', None))
+        self.assertIn('Bài không có ảnh bìa (1):\n  - Đen Vâu - Bài Này Chill Phết.mp3', out)
+        self.assertIn('Tải lên mới: 3', out)
+        self.assertTrue(all(k[1].startswith(self.uid + '/') for k in self.fake.objects), 'file phải nằm trong thư mục của tài khoản')
+
+    def test_chay_lai_khong_tai_lai(self):
+        self.upload(); n = len(self.storage_posts())
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.storage_posts()), n, 'không được tải lại file không đổi')
+        self.assertIn('Tải lên mới: 0  ·  Cập nhật: 0  ·  Không đổi: 3', out)
+
+    def test_file_doi_thi_cap_nhat_giu_ma_bai(self):
+        self.upload(); old = dict(self.rows()['Sơn Tùng M-TP - Lạc Trôi.mp3'])
+        p = self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3'
+        t = ID3(p); t.setall('TIT2', [TIT2(encoding=3, text='Lạc Trôi (Remix)')]); t.delall('APIC'); t.save(p, v2_version=3)
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        new = self.rows()['Sơn Tùng M-TP - Lạc Trôi.mp3']
+        self.assertEqual(new['id'], old['id'])
+        self.assertEqual(new['title'], 'Lạc Trôi (Remix)')
+        self.assertNotEqual(new['sha256'], old['sha256'])
+        self.assertIsNone(new['cover_path'])
+        self.assertNotIn(('library', old['cover_path']), self.fake.objects, 'ảnh bìa cũ phải bị xóa')
+        self.assertEqual(self.fake.objects[('library', new['audio_path'])][0], p.read_bytes())
+        self.assertIn('Cập nhật: 1', out)
+
+    def test_bai_bi_xoa_chi_bao_tru_khi_prune(self):
+        self.upload(); r = self.rows()['Đen Vâu - Bài Này Chill Phết.mp3']
+        (self.lib / 'Đen Vâu - Bài Này Chill Phết.mp3').unlink()
+        code, out = self.upload()
+        self.assertIn('không còn trong thư mục (thêm --prune để xóa) (1)', out)
+        self.assertEqual(len(self.fake.rows), 3)
+        code, out = self.upload('--prune')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.fake.rows), 2)
+        self.assertNotIn(('library', r['audio_path']), self.fake.objects)
+        self.assertIn('Đã xóa trên Supabase', out)
+
+    def test_dry_run_khong_thay_doi_gi(self):
+        code, out = self.upload('--dry-run', '--prune')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.fake.rows, self.fake.objects), ([], {}))
+        self.assertEqual([m for m, p in self.fake.log if m != 'GET' and not p.startswith('/auth/')], [])
+        self.assertIn('Tải lên mới: 3', out)
+
+    def test_sai_mat_khau(self):
+        self.env.write_text(f'SUPABASE_EMAIL={self.EMAIL}\nSUPABASE_PASSWORD=sai\n', encoding='utf-8')
+        code, out = self.upload()
+        self.assertEqual(code, 2)
+        self.assertIn('Đăng nhập thất bại', out)
+
+    def test_trung_noi_dung_thi_bo_qua(self):
+        self.upload()
+        shutil.copy(self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3', self.lib / 'ban-sao.mp3')
+        code, out = self.upload()
+        self.assertEqual(len(self.fake.rows), 3)
+        self.assertIn('Trùng nội dung với bài đã có (bỏ qua) (1):\n  - ban-sao.mp3  = Sơn Tùng M-TP - Lạc Trôi.mp3', out)
+
+    def test_hai_file_trung_trong_cung_lan_chay(self):
+        shutil.copy(self.lib / 'Đen Vâu - Bài Này Chill Phết.mp3', self.lib / 'zz-ban-sao.mp3')
+        code, out = self.upload()
+        self.assertEqual(len(self.fake.rows), 3, 'chỉ một trong hai bản giống nhau được tải lên')
+        uploaded = {'zz-ban-sao.mp3', 'Đen Vâu - Bài Này Chill Phết.mp3'} & set(self.rows())
+        self.assertEqual(len(uploaded), 1)
+        self.assertIn('Trùng nội dung với bài đã có (bỏ qua) (1)', out)
+
+    def test_file_qua_lon(self):
+        with mock.patch.object(tai_len, 'MAX_FILE', 30000):
+            code, out = self.upload()
+        self.assertIn('File lớn hơn 50 MB, gói Free không nhận (bỏ qua) (2)', out)
+        self.assertEqual(list(self.rows()), ['Album/Battery Girl.m4a'], 'bài nhỏ vẫn phải được tải lên')
+
+    def test_token_het_han_thi_tu_xin_lai(self):
+        self.fake.token_ttl = 30                                   # luôn "sắp hết hạn" (< 60 giây)
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(self.fake.rows), 3)
+        self.assertGreater(sum(1 for m, p in self.fake.log if 'refresh_token' in p), 3)
+
+    def test_moi_tai_khoan_chi_thay_nhac_cua_minh(self):
+        self.upload()
+        self.fake.add_user('nguoi-khac@example.com', 'khac-123456')
+        env2 = self.tmp / '.env2'; env2.write_text('SUPABASE_EMAIL=nguoi-khac@example.com\nSUPABASE_PASSWORD=khac-123456\n', encoding='utf-8')
+        lib2 = self.tmp / 'lib2'; lib2.mkdir(); shutil.copy(self.lib / 'Đen Vâu - Bài Này Chill Phết.mp3', lib2)
+        code, out = run(tai_len.main, ['--dir', str(lib2), '--config', str(self.cfg), '--env-file', str(env2), '--prune'])
+        self.assertEqual(code, 0, out)
+        self.assertIn('Tải lên mới: 1', out, 'người khác không được thấy bài của bạn là "trùng"')
+        self.assertEqual(sum(r['owner'] == self.uid for r in self.fake.rows), 3, '--prune của người khác không được xóa bài của bạn')
+        self.assertEqual(len(self.fake.rows), 4)
+
+
+# ======================================================================
+class KiemTraSupabaseTest(TempDir):
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeSupabase(); self.addCleanup(self.fake.close)
+        self.fake.add_user('ban@example.com', 'mat-khau-123')
+        self.cfg = self.tmp / 'config.json'
+        self.cfg.write_text(json.dumps({'url': self.fake.url, 'publishableKey': KEY, 'bucket': 'library'}), encoding='utf-8')
+        self.env = self.tmp / '.env'
+        self.env.write_text('SUPABASE_EMAIL=ban@example.com\nSUPABASE_PASSWORD=mat-khau-123\n', encoding='utf-8')
+        patcher = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith('SUPABASE_')}, clear=True)
+        patcher.start(); self.addCleanup(patcher.stop)
+
+    def check(self, env=True):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = kiem_tra_supabase.main(config=self.cfg, env_file=self.env if env else self.tmp / 'khong-co')
+        return code, out.getvalue()
+
+    def test_cai_dat_dung_thi_dat_het(self):
+        code, out = self.check()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('✗', out)
+        self.assertIn('Project đã sẵn sàng', out)
+        self.assertIn('Đọc được danh sách bài của bạn (0 bài)', out)
+
+    def test_project_moi_chua_cai_dat(self):
+        self.fake.disable_signup = False; self.fake.has_table = False; self.fake.has_bucket = False
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('✗ Đã tắt đăng ký tài khoản mới', out)
+        self.assertIn('✗ Đã có bảng tracks', out)
+        self.assertIn('✗ Đã có kho "library"', out)
+        self.assertIn('✓ Người chưa đăng nhập KHÔNG xem được file', out, 'kho chưa tồn tại thì cũng không lộ')
+
+    def test_phat_hien_bang_va_kho_bi_lo(self):
+        self.fake.anon_can_read = True; self.fake.bucket_public = True
+        self.fake.objects[('library', 'u/music/a.mp3')] = (b'x', 'audio/mpeg')
+        self.fake.rows.append({'id': '1', 'owner': 'u', 'created_at': 0})
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('✗ Người chưa đăng nhập KHÔNG đọc được bảng tracks', out)
+        self.assertIn('✗ Người chưa đăng nhập KHÔNG xem được file', out)
+
+    def test_sai_mat_khau_va_khong_co_env(self):
+        self.env.write_text('SUPABASE_EMAIL=ban@example.com\nSUPABASE_PASSWORD=sai\n', encoding='utf-8')
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('✗ Đăng nhập bằng ban@example.com', out)
+        code, out = self.check(env=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Bỏ qua kiểm tra đăng nhập', out)
+
+
+if __name__ == '__main__':
+    unittest.main()

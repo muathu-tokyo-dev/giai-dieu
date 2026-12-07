@@ -1,0 +1,349 @@
+"""Tải nhạc (MP3 / M4A) và ảnh bìa từ music-library lên Supabase để app Giai Điệu đồng bộ về iPhone.
+
+Quy trình:
+    1. py tools/gan_anh_bia.py      # music\\  ->  music-library\\  (gắn ảnh bìa, tên bài, nghệ sĩ)
+    2. py tools/tai_len.py          # music-library\\  ->  Supabase
+
+Với mỗi file nhạc, script đọc tên bài / nghệ sĩ / album / thời lượng / ảnh bìa ngay trong file, rồi:
+  - bài mới: tải file nhạc và ảnh bìa (thu nhỏ còn 600x600, JPEG) lên kho riêng tư, ghi một dòng vào bảng tracks;
+  - bài đã có và file không đổi: bỏ qua (so bằng mã băm SHA-256, nên chạy lại bao nhiêu lần cũng được);
+  - bài đã có nhưng file đã sửa (ví dụ gắn ảnh mới): tải lại và cập nhật, giữ nguyên mã bài;
+  - bài có trên Supabase nhưng đã bị xóa khỏi thư mục: chỉ báo lại; thêm --prune để xóa luôn trên Supabase.
+
+Đăng nhập bằng TÀI KHOẢN CỦA BẠN (email + mật khẩu), không dùng khóa bí mật, nên script chỉ đọc / ghi được
+nhạc của chính bạn. Email và mật khẩu đặt trong file .env (đã nằm trong .gitignore):
+    SUPABASE_EMAIL=ban@example.com
+    SUPABASE_PASSWORD=...           # bỏ trống thì script sẽ hỏi khi chạy
+
+Cần thư viện:   py -m pip install mutagen pillow
+Cách dùng:
+    py tools/tai_len.py               # tải lên
+    py tools/tai_len.py --dry-run     # chỉ xem sẽ làm gì, không thay đổi gì trên Supabase
+    py tools/tai_len.py --prune       # xóa trên Supabase những bài không còn trong thư mục
+"""
+import argparse, getpass, hashlib, io, json, os, sys, time, unicodedata, urllib.error, urllib.parse, urllib.request, uuid
+from pathlib import Path
+
+try:
+    from mutagen.id3 import ID3, ID3NoHeaderError
+    from mutagen.mp3 import MP3
+    from mutagen.mp4 import MP4
+    from PIL import Image
+except ImportError:
+    sys.exit('Thiếu thư viện. Cài bằng lệnh:  py -m pip install mutagen pillow')
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from gan_anh_bia import parse_name  # noqa: E402  (cùng cách đọc tên file "Nghệ sĩ - Tên bài")
+
+HERE = Path(__file__).resolve().parent.parent           # thư mục giai-dieu
+CONFIG = HERE / 'supabase' / 'config.json'
+ENV_FILE = HERE / '.env'
+DEFAULT_DIR = HERE / 'music-library'
+MIME = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4'}
+MAX_FILE = 50 * 1024 * 1024                             # giới hạn mỗi file của gói Free (khớp supabase/setup.sql)
+FREE_QUOTA = 1024 * 1024 * 1024                         # dung lượng kho của gói Free
+COVER_SIZE = 600
+
+
+class ApiError(Exception):
+    def __init__(self, status, message, code=''):
+        super().__init__(f'{status}: {message}')
+        self.status, self.message, self.code = status, message, code
+
+
+class Supabase:
+    """Gọi REST API của Supabase bằng thư viện chuẩn (không cần cài supabase-py)."""
+
+    def __init__(self, url, key, bucket):
+        self.url, self.key, self.bucket = url.rstrip('/'), key, bucket
+        self.token = self.refresh_token = None
+        self.expires_at = 0
+        self.uid = None
+        self.writes = 0                                  # số lần ghi (để kiểm thử --dry-run)
+
+    def _req(self, method, path, body=None, headers=None, auth=True):
+        h = {'apikey': self.key}
+        if auth:
+            self._ensure_token()
+            h['Authorization'] = f'Bearer {self.token}'
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+            h['Content-Type'] = 'application/json'
+        h.update(headers or {})
+        if method != 'GET' and auth:
+            self.writes += 1
+        req = urllib.request.Request(self.url + path, data=body, method=method, headers=h)
+        try:
+            with urllib.request.urlopen(req, timeout=300) as r:
+                data = r.read()
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode('utf-8', 'replace')
+            try:
+                j = json.loads(raw)
+                msg = j.get('msg') or j.get('message') or j.get('error_description') or j.get('error') or raw
+                code = str(j.get('code') or j.get('error_code') or j.get('statusCode') or '')
+            except ValueError:
+                msg, code = raw, ''
+            raise ApiError(e.code, msg, code) from None
+        except urllib.error.URLError as e:
+            raise ApiError(0, f'không kết nối được tới Supabase ({e.reason})') from None
+        return json.loads(data) if data[:1] in (b'{', b'[') else data
+
+    # ---- đăng nhập ----
+    def _set_session(self, s):
+        self.token, self.refresh_token = s['access_token'], s['refresh_token']
+        self.expires_at = time.time() + int(s.get('expires_in', 3600))
+        self.uid = s['user']['id']
+
+    def login(self, email, password):
+        s = self._req('POST', '/auth/v1/token?grant_type=password', {'email': email, 'password': password}, auth=False)
+        self._set_session(s)
+
+    def _ensure_token(self):
+        if self.refresh_token and time.time() > self.expires_at - 60:   # token sắp hết hạn: xin token mới
+            s = self._req('POST', '/auth/v1/token?grant_type=refresh_token', {'refresh_token': self.refresh_token}, auth=False)
+            self._set_session(s)
+
+    # ---- bảng tracks ----
+    def list_tracks(self):
+        rows, page = [], 1000
+        while True:
+            q = f'/rest/v1/tracks?select=id,source_name,sha256,size,audio_path,cover_path&order=created_at&limit={page}&offset={len(rows)}'
+            batch = self._req('GET', q)
+            rows += batch
+            if len(batch) < page:
+                return rows
+
+    def insert_track(self, row):
+        return self._req('POST', '/rest/v1/tracks', row, {'Prefer': 'return=representation'})[0]
+
+    def update_track(self, tid, row):
+        self._req('PATCH', f'/rest/v1/tracks?id=eq.{tid}', row, {'Prefer': 'return=minimal'})
+
+    def delete_track(self, tid):
+        self._req('DELETE', f'/rest/v1/tracks?id=eq.{tid}', headers={'Prefer': 'return=minimal'})
+
+    # ---- kho file ----
+    def upload(self, path, data, mime):
+        self._req('POST', f'/storage/v1/object/{self.bucket}/{urllib.parse.quote(path)}', data,
+                  {'Content-Type': mime, 'x-upsert': 'true', 'cache-control': '31536000'})
+
+    def remove(self, paths):
+        paths = [p for p in paths if p]
+        if paths:
+            self._req('DELETE', f'/storage/v1/object/{self.bucket}', {'prefixes': paths})
+
+
+def load_env(path):
+    env = {}
+    if path.is_file():
+        for line in path.read_text(encoding='utf-8-sig').splitlines():
+            line = line.strip()
+            if line and not line.startswith('#') and '=' in line:
+                k, v = line.split('=', 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_track(path):
+    """Đọc thông tin bài hát trong file. Trả về dict (title, artist, album, track_no, duration) và ảnh bìa (bytes | None)."""
+    ext = path.suffix.lower()
+    info = {'title': '', 'artist': '', 'album': '', 'track_no': 0, 'duration': 0.0}
+    art = None
+    first = lambda v: str(v[0]).strip() if v else ''
+    if ext == '.mp3':
+        info['duration'] = float(MP3(path).info.length or 0)
+        try:
+            t = ID3(path)
+        except ID3NoHeaderError:
+            t = {}
+        info['title'] = first(t.get('TIT2'))
+        info['artist'] = first(t.get('TPE1')) or first(t.get('TPE2'))
+        info['album'] = first(t.get('TALB'))
+        trck = first(t.get('TRCK')).split('/')[0]
+        info['track_no'] = int(trck) if trck.isdigit() else 0
+        apics = t.getall('APIC') if hasattr(t, 'getall') else []
+        front = [a for a in apics if a.type == 3] or apics
+        art = front[0].data if front else None
+    else:
+        f = MP4(path)
+        info['duration'] = float(f.info.length or 0)
+        t = f.tags or {}
+        info['title'] = first(t.get('\xa9nam'))
+        info['artist'] = first(t.get('\xa9ART')) or first(t.get('aART'))
+        info['album'] = first(t.get('\xa9alb'))
+        trkn = t.get('trkn')
+        info['track_no'] = int(trkn[0][0]) if trkn and trkn[0] and trkn[0][0] else 0
+        art = bytes(t['covr'][0]) if t.get('covr') else None
+    if not info['title']:                                # file không có thông tin: lấy từ tên file
+        artist, title = parse_name(path.stem)
+        info['title'] = title
+        info['artist'] = info['artist'] or artist or ''
+    return info, art
+
+
+def make_cover(data):
+    """Thu nhỏ ảnh bìa còn tối đa 600x600, lưu JPEG (nhẹ, iPhone hiển thị nhanh)."""
+    img = Image.open(io.BytesIO(data))
+    img.thumbnail((COVER_SIZE, COVER_SIZE), Image.LANCZOS)
+    if img.mode != 'RGB':                                # PNG trong suốt, ảnh xám, …: đặt lên nền đen
+        bg = Image.new('RGB', img.size, (0, 0, 0))
+        rgba = img.convert('RGBA')
+        bg.paste(rgba, mask=rgba.getchannel('A'))
+        img = bg
+    out = io.BytesIO()
+    img.save(out, 'JPEG', quality=85, optimize=True, progressive=True)
+    return out.getvalue()
+
+
+def mb(n):
+    return f'{n / 1048576:.1f} MB'
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description='Tải nhạc trong music-library lên Supabase.')
+    ap.add_argument('--dir', type=Path, default=DEFAULT_DIR, help=f'thư mục nhạc đã gắn ảnh (mặc định {DEFAULT_DIR})')
+    ap.add_argument('--dry-run', action='store_true', help='chỉ xem sẽ làm gì, không thay đổi gì trên Supabase')
+    ap.add_argument('--prune', action='store_true', help='xóa trên Supabase những bài không còn trong thư mục')
+    ap.add_argument('--config', type=Path, default=CONFIG, help=argparse.SUPPRESS)
+    ap.add_argument('--env-file', type=Path, default=ENV_FILE, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
+
+    cfg = json.loads(args.config.read_text(encoding='utf-8'))
+    env = {**load_env(args.env_file), **{k: v for k, v in os.environ.items() if k.startswith('SUPABASE_')}}
+    folder = args.dir.resolve()
+    if not folder.is_dir():
+        print(f'Không tìm thấy thư mục {folder}. Hãy chạy  py tools/gan_anh_bia.py  trước.')
+        return 2
+
+    email = env.get('SUPABASE_EMAIL') or input('Email tài khoản Supabase: ').strip()
+    password = env.get('SUPABASE_PASSWORD') or getpass.getpass('Mật khẩu: ')
+    sb = Supabase(env.get('SUPABASE_URL') or cfg['url'], env.get('SUPABASE_KEY') or cfg['publishableKey'], cfg.get('bucket', 'library'))
+    try:
+        sb.login(email, password)
+    except ApiError as e:
+        if e.status in (400, 401):
+            print(f'Đăng nhập thất bại: sai email hoặc mật khẩu, hoặc email chưa được xác nhận ({e.message}).')
+        else:
+            print(f'Lỗi khi đăng nhập Supabase: {e}')
+        return 2
+    try:
+        remote = sb.list_tracks()
+    except ApiError as e:
+        if e.code in ('PGRST205', '42P01') or e.status == 404:
+            print('Chưa có bảng "tracks". Hãy chạy file supabase/setup.sql trong SQL Editor của Supabase trước.')
+        else:
+            print(f'Lỗi khi đọc danh sách bài trên Supabase: {e}')
+        return 2
+
+    by_source = {r['source_name']: r for r in remote}
+    by_sha = {r['sha256']: r for r in remote}
+    local = sorted(p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in MIME)
+
+    added, updated, same, dup, too_big, no_cover, errors = [], [], [], [], [], [], []
+    sent = 0
+    seen = set()
+    for i, path in enumerate(local, 1):
+        src = unicodedata.normalize('NFC', path.relative_to(folder).as_posix())
+        seen.add(src)
+        size = path.stat().st_size
+        old = by_source.get(src)
+        try:
+            digest = sha256(path)
+            if old and old['sha256'] == digest:
+                same.append(src); continue
+            if not old and digest in by_sha:
+                dup.append((src, by_sha[digest]['source_name'])); continue
+            if size > MAX_FILE:
+                too_big.append((src, size)); continue
+            info, art = read_track(path)
+            cover = None
+            if art:
+                try:
+                    cover = make_cover(art)
+                except Exception:
+                    cover = None
+            if not cover:
+                no_cover.append(src)
+            print(f'[{i}/{len(local)}] {"Cập nhật" if old else "Tải lên"}: {src} ({mb(size)})', flush=True)
+            if args.dry_run:
+                (updated if old else added).append(src); continue
+
+            tid = old['id'] if old else str(uuid.uuid4())
+            ext = path.suffix.lower()
+            audio_path = f'{sb.uid}/music/{tid}{ext}'
+            cover_path = f'{sb.uid}/covers/{tid}.jpg' if cover else None
+            # Gửi kèm mã bài (id) để dòng trong bảng khớp với đường dẫn file trên kho.
+            row = {**info, 'id': tid, 'size': size, 'mime': MIME[ext], 'audio_path': audio_path,
+                   'cover_path': cover_path, 'source_name': src, 'sha256': digest}
+            # Tải file trước, ghi vào bảng sau: app không bao giờ thấy một bài chưa có file.
+            sb.upload(audio_path, path.read_bytes(), MIME[ext]); sent += size
+            if cover:
+                sb.upload(cover_path, cover, 'image/jpeg'); sent += len(cover)
+            if old:
+                sb.update_track(tid, row)
+                stale = [p for p in (old['audio_path'], old['cover_path']) if p and p not in (audio_path, cover_path)]
+                sb.remove(stale)
+                updated.append(src)
+            else:
+                try:
+                    sb.insert_track(row)
+                except ApiError:
+                    sb.remove([audio_path, cover_path])  # dọn file vừa tải lên
+                    raise
+                added.append(src)
+            by_sha[digest] = {'source_name': src}        # để phát hiện file trùng ngay trong lần chạy này
+        except ApiError as e:
+            errors.append((src, str(e)))
+        except Exception as e:                           # file hỏng, không đọc được, …
+            errors.append((src, f'{type(e).__name__}: {e}'))
+
+    gone = [r for r in remote if r['source_name'] not in seen]
+    pruned = []
+    if args.prune and not args.dry_run:
+        for r in gone:
+            try:
+                sb.remove([r['audio_path'], r['cover_path']])
+                sb.delete_track(r['id'])
+                pruned.append(r['source_name'])
+            except ApiError as e:
+                errors.append((r['source_name'], f'không xóa được: {e}'))
+
+    used = sum(r.get('size') or 0 for r in remote if r['source_name'] not in pruned)
+    used += sum(path.stat().st_size for path in local
+                if unicodedata.normalize('NFC', path.relative_to(folder).as_posix()) in added)
+    lines = ['', f'Thư mục: {folder}' + ('  (chạy thử, không thay đổi gì trên Supabase)' if args.dry_run else ''),
+             f'Tải lên mới: {len(added)}  ·  Cập nhật: {len(updated)}  ·  Không đổi: {len(same)}  ·  Lỗi: {len(errors)}',
+             f'Đã gửi {mb(sent)}. Nhạc trên Supabase khoảng {mb(used)} / {mb(FREE_QUOTA)} của gói Free.']
+    if used > FREE_QUOTA * 0.8:
+        lines.append('⚠ Sắp đầy dung lượng gói Free: nên tính tới việc chuyển kho nhạc sang Cloudflare R2.')
+
+    def section(title, items, fmt=str):
+        if items:
+            lines.extend(['', f'{title} ({len(items)}):'] + [f'  - {fmt(x)}' for x in items])
+
+    section('Bài không có ảnh bìa', no_cover)
+    section('Trùng nội dung với bài đã có (bỏ qua)', dup, lambda x: f'{x[0]}  = {x[1]}')
+    section('File lớn hơn 50 MB, gói Free không nhận (bỏ qua)', too_big, lambda x: f'{x[0]}  ({mb(x[1])})')
+    if args.prune:
+        section('Đã xóa trên Supabase vì không còn trong thư mục' if not args.dry_run else 'Sẽ xóa trên Supabase (--prune)',
+                pruned if not args.dry_run else [r['source_name'] for r in gone])
+    else:
+        section('Có trên Supabase nhưng không còn trong thư mục (thêm --prune để xóa)', [r['source_name'] for r in gone])
+    section('Lỗi', errors, lambda x: f'{x[0]}: {x[1]}')
+    print('\n'.join(lines))
+    return 1 if errors else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
