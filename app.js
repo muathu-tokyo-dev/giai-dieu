@@ -39,6 +39,10 @@ const IC = {
   info: ['s', '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'],
   x: ['s', '<path d="M6 6l12 12M18 6L6 18"/>'],
   sort: ['s', '<path d="M3 6h18M6 12h12M10 18h4"/>'],
+  cloud: ['s', '<path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4 4 0 0 1-.5 8.5z"/>'],
+  sync: ['s', '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/>'],
+  download: ['s', '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'],
+  logout: ['s', '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3"/>'],
 };
 function ic(n, cls = '') { const d = IC[n]; return `<svg class="ic ${d[0]} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d[1]}</svg>`; }
 
@@ -95,6 +99,8 @@ function mediaDuration(blob) {
 /* ---------------- trạng thái ---------------- */
 const S = {
   tracks: [], byId: new Map(), playlists: [], art: new Map(), artIds: new Set(),
+  have: new Set(),          // id các bài đã có file nhạc trên máy (bài từ Supabase có thể chưa tải về)
+  syncing: false,
   queue: [], orig: null, qi: -1, shuffle: false, repeat: 'off', from: '',
   tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '',
   lists: [], needsLoad: false, pendingPos: 0, sleepTimer: null, sleepAt: 0, sleepEnd: false,
@@ -132,17 +138,19 @@ function sheet(items, head = '') {
 function trackHead(t) {
   return `<div class="sh">${coverHTML(t, 'sm')}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></div></div>`;
 }
-// fields: [{name,label,value}] -> Promise<obj|null>
-function form(title, fields, okLabel = 'Lưu') {
+// fields: [{name, label, value, type, ac}] -> Promise<obj|null>
+// note: dòng chữ nhỏ dưới tiêu đề; error: dòng báo lỗi (khi mở lại form sau lần nhập sai)
+function form(title, fields, okLabel = 'Lưu', { note = '', error = '' } = {}) {
   return new Promise(res => {
     openOverlay(`<form class="modal"><h3>${esc(title)}</h3>` +
-      fields.map(f => `<label>${esc(f.label)}</label><input name="${f.name}" value="${esc(f.value || '')}" autocomplete="off">`).join('') +
+      (note ? `<p class="muted">${esc(note)}</p>` : '') + (error ? `<p class="err">${esc(error)}</p>` : '') +
+      fields.map(f => `<label>${esc(f.label)}</label><input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value || '')}" autocomplete="${f.ac || 'off'}" autocapitalize="off">`).join('') +
       `<div class="mb"><button type="button" class="btn" data-x>Hủy</button><button class="btn acc">${esc(okLabel)}</button></div></form>`, true, () => res(null));
     const f = overlay.querySelector('form');
     f.querySelector('[data-x]').onclick = () => closeOverlay();
     f.onsubmit = e => {
       e.preventDefault();
-      const v = {}; fields.forEach(x => v[x.name] = f.elements[x.name].value.trim());
+      const v = {}; fields.forEach(x => v[x.name] = x.type === 'password' ? f.elements[x.name].value : f.elements[x.name].value.trim());
       overlayClose = null; closeOverlay(); res(v);
     };
     setTimeout(() => f.elements[fields[0].name].focus(), 50);
@@ -244,14 +252,14 @@ async function importFiles(files) {
       id = uid();
       const t = { id, title: tag.title, artist: tag.artist, album: tag.album || '', track: tag.track || 0,
         duration, size: f.size, addedAt: Date.now(), playCount: 0, lastPlayed: 0, liked: false };
-      await storeAudio(id, f);
+      await storeAudio(id, f); S.have.add(id);
       if (tag.art) { await dbPut('art', tag.art, id); S.artIds.add(id); }
       await saveTrack(t);
       addTrackToState(t); known.add(key); added++;
     } catch (e) {
       console.error(e); failed++;
       if (id && !S.byId.has(id)) { // dọn phần đã lưu dở
-        S.artIds.delete(id); dbDel('blobs', id).catch(() => {}); dbDel('art', id).catch(() => {});
+        S.artIds.delete(id); S.have.delete(id); dbDel('blobs', id).catch(() => {}); dbDel('art', id).catch(() => {});
       }
     }
   }
@@ -265,10 +273,23 @@ async function importFiles(files) {
 
 async function deleteTrack(id) {
   const t = S.byId.get(id); if (!t) return;
+  if (t.cloud) { // bài từ máy tính: xóa ở máy tính, lần đồng bộ sau sẽ tự gỡ khỏi iPhone
+    openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Xóa bài từ máy tính</div>
+      <p>“${esc(t.title)}” được đồng bộ từ máy tính. Để xóa hẳn: xóa file trong thư mục <b>music</b> trên máy tính rồi chạy <b>them_nhac.bat --prune</b>. Lần đồng bộ sau, bài sẽ tự biến mất khỏi iPhone.</p>
+      ${S.have.has(id) ? `<button class="it" data-rmdl>${ic('trash')}<span>Chỉ xóa bản đã tải trên iPhone (giải phóng bộ nhớ)</span></button>` : ''}</div>`);
+    const b = overlay.querySelector('[data-rmdl]'); if (b) b.onclick = () => { closeOverlay(); removeDownload(id); };
+    return;
+  }
   if (!await confirmBox('Xóa bài hát?', `“${t.title}” sẽ bị xóa khỏi app. File gốc trong app Tệp vẫn còn.`, 'Xóa')) return;
+  await removeLocal(id);
+  saveState(); updatePlayerUI(); render(); toast('Đã xóa');
+}
+
+// Gỡ hẳn một bài khỏi iPhone: thông tin, file nhạc, ảnh bìa, playlist, danh sách chờ.
+async function removeLocal(id) {
   await dbDel('tracks', id); await dbDel('blobs', id); await dbDel('art', id);
   S.tracks = S.tracks.filter(x => x.id !== id); S.byId.delete(id);
-  S.artIds.delete(id);
+  S.artIds.delete(id); S.have.delete(id);
   if (S.art.has(id)) { URL.revokeObjectURL(S.art.get(id)); S.art.delete(id); }
   for (const p of S.playlists) if (p.trackIds.includes(id)) { p.trackIds = p.trackIds.filter(x => x !== id); await dbPut('playlists', p); }
   const wasCur = S.queue[S.qi] === id;
@@ -281,7 +302,6 @@ async function deleteTrack(id) {
     if (S.qi >= S.queue.length) S.qi = S.queue.length - 1;
     if (S.qi >= 0) { S.needsLoad = true; S.pendingPos = 0; }
   }
-  saveState(); updatePlayerUI(); render(); toast('Đã xóa');
 }
 
 async function editTrack(id) {
@@ -289,9 +309,15 @@ async function editTrack(id) {
   const v = await form('Sửa thông tin', [
     { name: 'title', label: 'Tên bài hát', value: t.title },
     { name: 'artist', label: 'Nghệ sĩ', value: t.artist },
-    { name: 'album', label: 'Album', value: t.album }]);
+    { name: 'album', label: 'Album', value: t.album }], 'Lưu',
+    { note: t.cloud ? 'Thay đổi được lưu lên Supabase để mọi máy đều thấy.' : '' });
   if (!v) return;
-  t.title = v.title || t.title; t.artist = v.artist || 'Nghệ sĩ không rõ'; t.album = v.album;
+  const next = { title: v.title || t.title, artist: v.artist || 'Nghệ sĩ không rõ', album: v.album };
+  if (t.cloud) { // bài từ Supabase: sửa trên máy chủ trước, để lần đồng bộ sau không ghi đè lại
+    try { await Cloud.updateTrack(id, { title: next.title, artist: next.artist === 'Nghệ sĩ không rõ' ? '' : next.artist, album: next.album }); }
+    catch (e) { toast('Không lưu được lên Supabase: ' + e.message, 3500); return; }
+  }
+  Object.assign(t, next);
   await saveTrack(t); updatePlayerUI(); render();
 }
 
@@ -344,6 +370,8 @@ function trackMenu(id, ctx) {
   items.push(
     { label: 'Đến nghệ sĩ', icon: 'user', fn: () => { closePlayer(); go({ v: 'artist', a: t.artist }); } });
   if (t.album) items.push({ label: 'Đến album', icon: 'disc', fn: () => { closePlayer(); go({ v: 'album', a: t.album }); } });
+  if (t.cloud && !S.have.has(id)) items.push({ label: 'Tải về để nghe offline', icon: 'download', fn: () => downloadOne(id) });
+  if (t.cloud && S.have.has(id)) items.push({ label: 'Xóa bản đã tải (vẫn còn trên mây)', icon: 'cloud', fn: () => removeDownload(id) });
   items.push(
     { label: 'Sửa thông tin', icon: 'edit', fn: () => editTrack(id) },
     { label: 'Xóa khỏi thư viện', icon: 'trash', danger: true, fn: () => deleteTrack(id) });
@@ -375,9 +403,28 @@ function unlockAudio() {
 document.addEventListener('touchend', unlockAudio, true);
 document.addEventListener('click', unlockAudio, true);
 
+let loadSeq = 0;
 async function loadTrack(autoplay, startAt = 0) {
   const t = cur(); if (!t) return;
-  const blob = await dbGet('blobs', t.id);
+  const seq = ++loadSeq;
+  let blob = await dbGet('blobs', t.id);
+  if (!blob && t.cloud) {
+    // Bài từ Supabase chưa có trên máy: tải về trước rồi mới phát.
+    if (audio.getAttribute('src') && audio.src !== silentUrl) audio.pause();
+    S.needsLoad = true; S.pendingPos = startAt; updatePlayerUI();
+    try {
+      blob = await downloadTrack(t, (got, total) => {
+        if (seq === loadSeq) toast(`Đang tải “${t.title}”` + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000);
+      });
+      if (seq === loadSeq) toast('', 1);
+    } catch (e) {
+      if (seq !== loadSeq) return;
+      toast(`Không tải được “${t.title}”: ${e.message}`, 3500);
+      if (autoplay) skipToDownloaded(); // mất mạng: chuyển sang bài kế tiếp đã có trên máy
+      return;
+    }
+  }
+  if (seq !== loadSeq) return; // người dùng đã chọn bài khác trong lúc chờ
   if (!blob) { toast('Không tìm thấy dữ liệu bài hát'); return; }
   if (curUrl) URL.revokeObjectURL(curUrl);
   curUrl = URL.createObjectURL(blob); curLoadedId = t.id; retried = false; countedId = null;
@@ -385,6 +432,7 @@ async function loadTrack(autoplay, startAt = 0) {
   audio.src = curUrl;
   if (autoplay) { try { await audio.play(); } catch (e) { console.warn(e); } }
   updatePlayerUI(); updateMediaSession(); render(); saveState();
+  prefetchNext();
 }
 
 function startQueue(ids, i, opts = {}) {
@@ -653,6 +701,213 @@ function restoreState() {
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); else updateTimerTxt(); });
 window.addEventListener('pagehide', saveState);
 
+/* ---------------- đồng bộ với Supabase ---------------- */
+/* Bài từ máy tính (tải lên bằng tools/tai_len.py) có t.cloud = { audio, cover, sha, mime }.
+   Danh sách bài và ảnh bìa được đồng bộ mỗi khi mở app; file nhạc chỉ tải về khi phát lần đầu
+   (hoặc khi bấm "Tải tất cả"), sau đó nghe offline như nhạc nhập bằng nút +. */
+const downloading = new Map(); // id -> Promise<Blob>: không tải trùng một bài hai lần cùng lúc
+
+function downloadTrack(t, onProgress) {
+  if (downloading.has(t.id)) return downloading.get(t.id);
+  const p = (async () => {
+    const sha = t.cloud.sha;
+    const blob = await Cloud.download(t.cloud.audio, onProgress);
+    const typed = blob.type ? blob : new Blob([blob], { type: t.cloud.mime || 'audio/mpeg' });
+    // Bài có thể đã bị xóa hoặc thay file trong lúc tải: khi đó bỏ bản vừa tải.
+    if (S.byId.get(t.id) === t && t.cloud && t.cloud.sha === sha) {
+      await dbPut('blobs', typed, t.id); S.have.add(t.id);
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      markRow(t.id);
+    }
+    return typed;
+  })();
+  downloading.set(t.id, p);
+  p.then(() => downloading.delete(t.id), () => downloading.delete(t.id));
+  return p;
+}
+async function downloadOne(id) {
+  const t = S.byId.get(id); if (!t || !t.cloud) return;
+  try {
+    await downloadTrack(t, (got, total) => toast(`Đang tải “${t.title}”` + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000));
+    toast('Đã tải về, nghe được khi không có mạng');
+  } catch (e) { toast('Không tải được: ' + e.message, 3500); }
+}
+async function removeDownload(id) {
+  await dbDel('blobs', id); S.have.delete(id); markRow(id);
+  toast('Đã xóa bản tải về. Bài vẫn còn trên mây, phát lại sẽ tự tải.');
+}
+// Tải trước bài kế tiếp để chuyển bài liền mạch (kể cả khi đang khóa màn hình).
+function prefetchNext() {
+  const id = S.queue[S.qi + 1] || (S.repeat === 'all' ? S.queue[0] : null);
+  const t = id && S.byId.get(id);
+  if (t && t.cloud && !S.have.has(id)) downloadTrack(t).catch(() => {});
+}
+// Không tải được bài (thường do mất mạng): nhảy tới bài kế tiếp đã có trên máy.
+function skipToDownloaded() {
+  for (let j = S.qi + 1; j < S.queue.length; j++) {
+    if (S.have.has(S.queue[j])) { S.qi = j; loadTrack(true); return; }
+  }
+  updatePlayerUI();
+}
+// Cập nhật dấu ☁ (chưa tải về) trên các dòng đang hiện, không cần dựng lại cả trang.
+function markRow(id) {
+  document.querySelectorAll(`.row[data-id="${CSS.escape(id)}"] .cl`).forEach(el => el.classList.toggle('hidden', S.have.has(id)));
+}
+
+async function fetchCovers(list) {
+  let i = 0;
+  const worker = async () => {
+    while (i < list.length) {
+      const t = list[i++];
+      try {
+        const blob = await Cloud.download(t.cloud.cover);
+        if (!S.byId.has(t.id)) continue;
+        await dbPut('art', blob.type ? blob : new Blob([blob], { type: 'image/jpeg' }), t.id);
+        if (S.art.has(t.id)) { URL.revokeObjectURL(S.art.get(t.id)); S.art.delete(t.id); }
+        S.artIds.add(t.id);
+      } catch (e) { if (e.status === 0) return; } // mất mạng: lần đồng bộ sau tải tiếp
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+}
+
+let lastSync = +localStorage.getItem('gd_lastSync') || 0;
+async function syncCloud({ quiet = false } = {}) {
+  if (!Cloud.ready || !Cloud.loggedIn) return null;
+  if (S.syncing) return S.syncing;
+  S.syncing = (async () => {
+    const res = { added: 0, updated: 0, removed: 0 };
+    setSyncIcon(true);
+    try {
+      const rows = await Cloud.listTracks();
+      const seen = new Set(), covers = [];
+      for (const r of rows) {
+        seen.add(r.id);
+        const meta = { title: r.title || 'Không tên', artist: r.artist || 'Nghệ sĩ không rõ', album: r.album || '',
+          track: r.track_no || 0, duration: r.duration || 0, size: r.size || 0 };
+        const cloud = { audio: r.audio_path, cover: r.cover_path || null, sha: r.sha256, mime: r.mime };
+        let t = S.byId.get(r.id);
+        if (!t) {
+          t = { id: r.id, ...meta, addedAt: Date.parse(r.created_at) || Date.now(), playCount: 0, lastPlayed: 0, liked: false, cloud };
+          await saveTrack(t); addTrackToState(t); res.added++;
+        } else {
+          const fileChanged = !t.cloud || t.cloud.sha !== cloud.sha;
+          const coverChanged = !t.cloud || t.cloud.cover !== cloud.cover || fileChanged;
+          const metaChanged = Object.keys(meta).some(k => t[k] !== meta[k]);
+          if (fileChanged && S.have.has(t.id)) { await dbDel('blobs', t.id); S.have.delete(t.id); } // bản cũ: tải lại khi phát
+          if (coverChanged && S.artIds.has(t.id)) {
+            await dbDel('art', t.id); S.artIds.delete(t.id);
+            if (S.art.has(t.id)) { URL.revokeObjectURL(S.art.get(t.id)); S.art.delete(t.id); }
+          }
+          if (fileChanged || coverChanged || metaChanged) { Object.assign(t, meta, { cloud }); await saveTrack(t); res.updated++; }
+        }
+        if (cloud.cover && !S.artIds.has(t.id)) covers.push(t);
+      }
+      for (const t of S.tracks.filter(x => x.cloud && !seen.has(x.id))) { await removeLocal(t.id); res.removed++; }
+      if (res.removed) saveState();
+      render(); updatePlayerUI();
+      await fetchCovers(covers);
+      lastSync = Date.now(); localStorage.setItem('gd_lastSync', String(lastSync));
+      const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`].filter(Boolean);
+      if (parts.length) toast('Đã đồng bộ: ' + parts.join(', '), 3000);
+      else if (!quiet) toast('Thư viện đã mới nhất');
+      return res;
+    } catch (e) {
+      if (e.code === 'session_expired') toast('Phiên đăng nhập đã hết hạn. Vào Thư viện → ☁ để đăng nhập lại.', 4000);
+      else if (!quiet) toast('Không đồng bộ được: ' + e.message, 3500);
+      return null;
+    } finally {
+      S.syncing = false; setSyncIcon(false); render(); updatePlayerUI();
+    }
+  })();
+  return S.syncing;
+}
+function setSyncIcon(on) { document.querySelectorAll('[data-act="cloud"]').forEach(b => b.classList.toggle('spin', on)); }
+
+let dlAll = null;
+async function downloadAll() {
+  if (dlAll) { dlAll.stop = true; return; }
+  const list = S.tracks.filter(t => t.cloud && !S.have.has(t.id));
+  if (!list.length) return toast('Tất cả bài đã có trên máy');
+  dlAll = { stop: false };
+  let ok = 0, fail = 0;
+  for (const t of list) {
+    if (dlAll.stop) break;
+    try {
+      await downloadTrack(t, (got, total) => toast(`Đang tải ${ok + fail + 1}/${list.length}: ${t.title}` +
+        (total ? ` ${Math.floor(got / total * 100)}%` : ''), 60000));
+      ok++;
+    } catch (e) { fail++; if (e.status === 0) break; } // mất mạng: dừng
+  }
+  const stopped = dlAll.stop; dlAll = null;
+  toast(`${stopped ? 'Đã dừng. ' : ''}Đã tải ${ok} bài` + (fail ? `, lỗi ${fail}` : '') + (ok + fail < list.length ? `, còn ${list.length - ok - fail} bài` : ''), 4000);
+  render();
+}
+async function removeAllDownloads() {
+  const list = S.tracks.filter(t => t.cloud && S.have.has(t.id) && t.id !== curLoadedId);
+  if (!await confirmBox('Xóa các bản đã tải?', `${list.length} bài từ máy tính sẽ bị xóa khỏi bộ nhớ iPhone (vẫn còn trên mây, phát lại sẽ tự tải).`, 'Xóa')) return;
+  for (const t of list) { await dbDel('blobs', t.id); S.have.delete(t.id); }
+  render(); toast('Đã giải phóng bộ nhớ');
+}
+
+async function login(error = '') {
+  const v = await form('Đăng nhập Supabase', [
+    { name: 'email', label: 'Email', value: (Cloud.user && Cloud.user.email) || localStorage.getItem('gd_email') || '', type: 'email', ac: 'username' },
+    { name: 'password', label: 'Mật khẩu', type: 'password', ac: 'current-password' }], 'Đăng nhập',
+    { note: 'Đăng nhập để lấy nhạc bạn đã tải lên từ máy tính.', error });
+  if (!v) return false;
+  if (!v.email || !v.password) return login('Hãy nhập email và mật khẩu.');
+  toast('Đang đăng nhập…', 60000);
+  try { await Cloud.login(v.email, v.password); }
+  catch (e) { toast('', 1); return login(e.message); }
+  localStorage.setItem('gd_email', v.email);
+  toast('Đã đăng nhập, đang đồng bộ…', 60000);
+  render(); await syncCloud();
+  return true;
+}
+async function logout() {
+  const n = S.tracks.filter(t => t.cloud).length;
+  if (!await confirmBox('Đăng xuất?', `${n} bài từ máy tính sẽ được gỡ khỏi iPhone này (vẫn còn trên Supabase, đăng nhập lại là có). Nhạc bạn nhập bằng nút + vẫn giữ nguyên.`, 'Đăng xuất')) return;
+  await Cloud.logout();
+  for (const t of S.tracks.filter(x => x.cloud)) await removeLocal(t.id);
+  lastSync = 0; localStorage.removeItem('gd_lastSync');
+  saveState(); updatePlayerUI(); render(); toast('Đã đăng xuất');
+}
+function cloudMenu() {
+  if (!Cloud.ready) return toast('Chưa cấu hình Supabase (supabase/config.json)', 3500);
+  if (!Cloud.loggedIn) return login();
+  const cl = S.tracks.filter(t => t.cloud), missing = cl.filter(t => !S.have.has(t.id));
+  const mb = missing.reduce((a, t) => a + (t.size || 0), 0) / 1048576;
+  const when = lastSync ? new Date(lastSync).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : 'chưa';
+  const head = `<div class="title">Nhạc từ máy tính</div><p class="muted" style="padding:0 4px 8px">${esc(Cloud.user.email || '')}<br>
+    ${cl.length} bài · ${cl.length - missing.length} bài đã tải về máy · đồng bộ lần cuối: ${when}</p>`;
+  const items = [{ label: S.syncing ? 'Đang đồng bộ…' : 'Đồng bộ ngay', icon: 'sync', fn: () => syncCloud() }];
+  if (dlAll) items.push({ label: 'Dừng tải', icon: 'x', fn: downloadAll });
+  else if (missing.length) items.push({ label: `Tải tất cả để nghe offline (${missing.length} bài, ${mb.toFixed(0)} MB)`, icon: 'download', fn: downloadAll });
+  if (cl.length - missing.length) items.push({ label: 'Xóa các bản đã tải (giải phóng bộ nhớ)', icon: 'trash', fn: removeAllDownloads });
+  items.push({ label: 'Đăng xuất', icon: 'logout', danger: true, fn: logout });
+  sheet(items, head);
+}
+
+// Kéo trang xuống (khi đang ở đầu trang) để đồng bộ.
+(() => {
+  const view = $('#view'), ptr = $('#ptr');
+  let y0 = null, dy = 0;
+  view.addEventListener('touchstart', e => {
+    y0 = view.scrollTop <= 0 && Cloud.loggedIn && !S.stack.length ? e.touches[0].clientY : null; dy = 0;
+  }, { passive: true });
+  view.addEventListener('touchmove', e => {
+    if (y0 == null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 10) { ptr.classList.add('show'); ptr.textContent = dy > 80 ? 'Thả để đồng bộ' : 'Kéo xuống để đồng bộ'; }
+  }, { passive: true });
+  view.addEventListener('touchend', () => {
+    if (y0 == null) return;
+    ptr.classList.remove('show'); y0 = null;
+    if (dy > 80) syncCloud();
+  });
+})();
+
 /* ---------------- điều hướng ---------------- */
 function route() { return S.stack.length ? S.stack[S.stack.length - 1] : { v: S.tab }; }
 function go(r) { S.stack.push(r); render(); $('#view').scrollTop = 0; }
@@ -671,7 +926,7 @@ function listRef(ids, from) { S.lists.push({ ids, from }); return S.lists.length
 function rowHTML(t, l, i, sub) {
   const on = cur() && cur().id === t.id ? 'on' : '';
   return `<div class="row" data-id="${t.id}" data-l="${l}" data-i="${i}">${coverHTML(t, 'sm')}
-    <div class="meta"><div class="t ${on}">${esc(t.title)}</div><div class="s">${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : t.artist)}</div></div>
+    <div class="meta"><div class="t ${on}">${esc(t.title)}</div><div class="s">${t.cloud ? `<span class="cl ${S.have.has(t.id) ? 'hidden' : ''}" title="Chưa tải về máy">${ic('cloud', 'xs')}</span>` : ''}${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : t.artist)}</div></div>
     <button class="icbtn more" data-more="${t.id}" aria-label="Tùy chọn">${ic('more')}</button></div>`;
 }
 function rowsHTML(tracks, from, subFn) {
@@ -684,9 +939,11 @@ function cardHTML(t, l, i) {
 const liked = () => S.tracks.filter(t => t.liked);
 
 function emptyHTML() {
+  const cloud = Cloud.ready && !Cloud.loggedIn
+    ? `<p style="margin-bottom:12px"><button class="btn acc" data-act="cloud">${ic('cloud')} Đăng nhập để lấy nhạc từ máy tính</button></p>` : '';
   return `<div class="empty"><div class="big">${ic('note')}</div><h2>Thư viện đang trống</h2>
-    <p>Thêm các file nhạc (MP3, M4A…) từ app Tệp trên iPhone để bắt đầu nghe.</p>
-    <button class="btn acc" data-act="import">${ic('plus')} Thêm nhạc</button>
+    <p>Thêm các file nhạc (MP3, M4A…) từ app Tệp trên iPhone, hoặc đăng nhập để lấy nhạc đã tải lên từ máy tính.</p>
+    ${cloud}<button class="btn ${cloud ? '' : 'acc'}" data-act="import">${ic('plus')} Thêm nhạc từ iPhone</button>
     <p style="margin-top:18px"><button class="btn" data-act="help">${ic('info')} Cách đưa nhạc vào iPhone</button></p></div>`;
 }
 function installBanner() {
@@ -756,7 +1013,8 @@ function albumsList() {
 }
 
 function vLibrary() {
-  let h = `<div class="top"><h1>Thư viện</h1><div class="acts">
+  const cloudBtn = Cloud.ready ? `<button class="icbtn ${Cloud.loggedIn ? 'on' : ''} ${S.syncing ? 'spin' : ''}" data-act="cloud" aria-label="Nhạc từ máy tính">${ic('cloud')}</button>` : '';
+  let h = `<div class="top"><h1>Thư viện</h1><div class="acts">${cloudBtn}
     <button class="icbtn" data-act="info" aria-label="Thông tin">${ic('info')}</button>
     <button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>`;
   h += `<div class="chips">` + [['songs', 'Bài hát'], ['playlists', 'Playlist'], ['artists', 'Nghệ sĩ'], ['albums', 'Album']]
@@ -872,10 +1130,13 @@ function doAct(a) {
   else if (a === 'hideInstall') { localStorage.setItem('gd_hideInstall', '1'); render(); }
   else if (a === 'help') showHelp();
   else if (a === 'info') showInfo();
+  else if (a === 'cloud') cloudMenu();
 }
 
 function showHelp() {
   openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Cách đưa nhạc vào iPhone</div>
+    <p><b>Cách nhanh nhất (đồng bộ từ máy tính):</b> bỏ nhạc vào thư mục <b>music</b> trên máy tính, nháy đúp <b>them_nhac.bat</b>. Trong app: Thư viện → nút ☁ → đăng nhập (chỉ cần một lần). Từ đó, mỗi lần mở app hoặc kéo trang xuống, bài mới sẽ tự hiện.</p>
+    <p style="margin-top:14px"><b>Hoặc nhập thủ công:</b></p>
     <p><b>1. Chép nhạc từ máy tính Windows lên iCloud Drive:</b> vào icloud.com → iCloud Drive (hoặc dùng app iCloud cho Windows) và tải các file MP3/M4A lên một thư mục, ví dụ “Nhac”.</p>
     <p><b>Cách khác:</b> tải file nhạc trực tiếp bằng Safari trên iPhone (file sẽ nằm trong app Tệp → Tải về), hoặc cắm cáp và dùng iTunes → Chia sẻ tệp.</p>
     <p><b>2. Trong app này:</b> nhấn <b>+</b> → <b>Duyệt</b> → mở thư mục chứa nhạc → nhấn <b>Chọn</b> ở góc trên → chọn nhiều bài → <b>Mở</b>.</p>
@@ -886,9 +1147,11 @@ async function showInfo() {
   try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate();
     used = `<p>Dung lượng đang dùng: <b>${(e.usage / 1048576).toFixed(0)} MB</b>${e.quota ? ` / khoảng ${(e.quota / 1073741824).toFixed(1)} GB cho phép` : ''}.</p>`; } } catch (e) {}
   const bytes = S.tracks.reduce((a, t) => a + (t.size || 0), 0);
+  const cl = S.tracks.filter(t => t.cloud).length;
   openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Giai Điệu</div>
     <p><b>${S.tracks.length}</b> bài hát · <b>${(bytes / 1048576).toFixed(0)} MB</b> · <b>${S.playlists.length}</b> playlist · tổng ${totalTime(S.tracks)}</p>${used}
-    <p>Nhạc chỉ lưu trên iPhone này, không gửi đi đâu. Nếu xóa app khỏi màn hình chính, nhạc trong app cũng bị xóa.</p>
+    ${cl ? `<p>${cl} bài đồng bộ từ máy tính qua Supabase (kho riêng tư, chỉ tài khoản của bạn đọc được). Xóa app khỏi màn hình chính thì chỉ mất bản đã tải; đăng nhập lại là có.</p>` : ''}
+    <p>Nhạc nhập bằng nút + chỉ lưu trên iPhone này, không gửi đi đâu. Nếu xóa app khỏi màn hình chính, nhạc đó cũng bị xóa.</p>
     <button class="it" data-h>${ic('info')}<span>Cách đưa nhạc vào iPhone</span></button></div>`);
   overlay.querySelector('[data-h]').onclick = showHelp;
 }
@@ -904,6 +1167,7 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
     tracks.forEach(addTrackToState);
     S.playlists = pls.sort((a, b) => a.createdAt - b.createdAt);
     S.artIds = new Set(await dbKeys('art')); // chỉ đọc khóa, chưa nạp ảnh
+    S.have = new Set(await dbKeys('blobs'));
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
@@ -912,4 +1176,11 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
   restoreState();
   render(); updatePlayerUI(); updateTimerTxt();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Kết nối Supabase sau khi giao diện đã hiện, để mở app nhanh kể cả khi mạng chậm.
+  if (await Cloud.init()) { render(); syncCloud({ quiet: true }); }
 })();
+
+// Quay lại app sau một lúc: đồng bộ lại (tối đa 5 phút một lần).
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Cloud.loggedIn && Date.now() - lastSync > 5 * 60000) syncCloud({ quiet: true });
+});

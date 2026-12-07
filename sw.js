@@ -1,7 +1,7 @@
 // Lưu giao diện app vào bộ nhớ đệm để mở được khi không có mạng.
 // Khi sửa code, tăng số phiên bản để iPhone tải bản mới.
-const CACHE = 'giaidieu-v2';
-const ASSETS = ['./', 'index.html', 'style.css', 'lib.js', 'app.js', 'manifest.json',
+const CACHE = 'giaidieu-v3';
+const ASSETS = ['./', 'index.html', 'style.css', 'lib.js', 'cloud.js', 'app.js', 'manifest.json', 'supabase/config.json',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -19,6 +19,15 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).catch(() => caches.match('index.html')));
+    return;
+  }
+  // Cấu hình Supabase: lấy bản mới trên mạng trước, mất mạng thì dùng bản đã lưu.
+  // (Yêu cầu tới Supabase là khác tên miền nên không đi qua đây.)
+  if (new URL(req.url).pathname.endsWith('/supabase/config.json')) {
+    e.respondWith(fetch(req).then(res => {
+      if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put('supabase/config.json', copy)); }
+      return res;
+    }).catch(() => caches.match('supabase/config.json')));
     return;
   }
   e.respondWith(caches.match(req).then(hit => hit || fetch(req)));

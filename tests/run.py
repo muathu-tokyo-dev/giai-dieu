@@ -15,6 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIMEOUT = 120
 result = {}
 done = threading.Event()
+FAKE = None   # máy chủ Supabase giả cho test web (tests/fake_supabase.py)
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -27,6 +28,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header('Cache-Control', 'no-store')
         super().end_headers()
+
+    def do_GET(self):
+        # Trong lúc test, app đọc cấu hình trỏ tới máy chủ Supabase GIẢ, không bao giờ gọi project thật.
+        if FAKE and self.path.split('?')[0] == '/supabase/config.json':
+            from fake_supabase import KEY
+            data = json.dumps({'url': FAKE.url, 'publishableKey': KEY, 'bucket': 'library'}).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
+        super().do_GET()
 
     def do_POST(self):
         if self.path != '/__result':
@@ -67,6 +78,10 @@ def main():
 
 def run_web_tests():
     print('== Test web app (trình duyệt) ==', flush=True)
+    global FAKE
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from fake_supabase import FakeSupabase
+    FAKE = FakeSupabase(control=True)
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     url = f'http://127.0.0.1:{srv.server_address[1]}/tests/index.html'
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -89,7 +104,7 @@ def run_web_tests():
             print(f'Hết thời gian chờ ({TIMEOUT} giây), test không gửi kết quả về.'); return 2
     finally:
         proc.kill(); proc.wait()
-        srv.shutdown()
+        srv.shutdown(); FAKE.close()
         shutil.rmtree(profile, ignore_errors=True)
 
     res = result.get('results', [])

@@ -170,3 +170,14 @@ h2{font-size:19px;font-weight:700;margin:22px 0 10px}
   transform:translateX(-50%) translateY(20px);opacity:0;pointer-events:none;transition:.25s;
   background:#f3f3f6;color:#111;padding:10px 16px;border-radius:10px;font-size:14px;font-weight:500;max-width:88vw;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%)}
+
+/* đồng bộ Supabase */
+.ic.xs{width:13px;height:13px;display:inline-block;vertical-align:-2px;margin-right:3px}
+.cl{color:var(--mut)}
+.modal p.muted{font-size:13.5px;margin:-6px 0 6px}
+.modal p.err{font-size:13.5px;color:#ff6b6b;margin:0 0 6px}
+.icbtn.spin .ic{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+#ptr{position:fixed;left:50%;top:calc(var(--st) + 8px);z-index:70;transform:translate(-50%,-60px);opacity:0;
+  background:var(--bg3);color:var(--tx);font-size:13px;padding:7px 14px;border-radius:16px;transition:.2s;pointer-events:none}
+#ptr.show{transform:translate(-50%,0);opacity:1}

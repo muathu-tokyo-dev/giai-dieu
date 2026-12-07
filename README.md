@@ -4,6 +4,7 @@
 App chạy trên iPhone X (iOS 16) và các máy cũ hơn từ iOS 15 trở lên.
 
 ## Tính năng
+- **Thêm nhạc trên máy tính, iPhone tự hiện:** đồng bộ qua kho riêng tư trên Supabase (xem phần "Thêm nhạc trên máy tính" bên dưới).
 - Nhập file nhạc MP3, M4A/AAC, WAV, FLAC, AIFF từ app Tệp. Nhạc được lưu trong app, nghe được cả khi không có mạng.
 - Tự đọc tên bài, nghệ sĩ, album và ảnh bìa từ file. Nếu file không có thông tin, app lấy tên từ tên file theo dạng "Nghệ sĩ - Tên bài.mp3".
 - Trang chủ có mục Nghe gần đây, Nghe nhiều nhất và Mới thêm.
@@ -40,11 +41,22 @@ Nhạc từ Apple Music có DRM nên không dùng được.
 - **Xóa app khỏi màn hình chính sẽ xóa luôn nhạc đã thêm vào app.** File gốc trong iCloud hoặc app Tệp vẫn còn.
 - **Khi cập nhật code:** tăng số phiên bản trong `sw.js` (ví dụ `giaidieu-v1` → `giaidieu-v2`), rồi chạy `git add -A`, `git commit -m "mô tả thay đổi"` và `git push`. Sau khoảng 1 phút, đóng hẳn app trên iPhone rồi mở lại (có thể cần mở lại 2 lần) để nhận bản mới.
 
-## Đưa nhạc lên Supabase (đang làm: app chưa đồng bộ được, mới có phần cài đặt và script)
-Thay vì nhập nhạc thủ công qua iCloud Drive, nhạc sẽ được lưu ở một kho **riêng tư** trên Supabase (gói Free: 1 GB, khoảng 150–200 bài). App sẽ đăng nhập rồi tự tải bài mới về máy.
+## Thêm nhạc trên máy tính, iPhone tự hiện (đồng bộ qua Supabase)
+Nhạc được lưu ở một kho **riêng tư** trên Supabase (gói Free: 1 GB, khoảng 150–200 bài). App trên iPhone đăng nhập một lần, sau đó tự lấy bài mới.
+
+**Mỗi lần thêm nhạc:**
+1. Chép file nhạc (`.mp3` / `.m4a`) vào thư mục `music\`, kèm ảnh bìa cùng tên nếu có (ví dụ `Vũ - Lạ Lùng.m4a` và `Vũ - Lạ Lùng.jpg`). Nên đặt tên file dạng `Nghệ sĩ - Tên bài`.
+2. Nháy đúp **`them_nhac.bat`** (gắn ảnh bìa + tên bài, rồi tải lên Supabase).
+3. Trên iPhone: mở app, hoặc kéo trang xuống khi đang ở đầu trang. Bài mới hiện ra kèm ảnh bìa.
+
+**Trong app:** Thư viện → nút ☁ để đăng nhập (lần đầu), đồng bộ ngay, tải tất cả để nghe offline, xóa các bản đã tải, đăng xuất.
+- Danh sách bài và ảnh bìa được đồng bộ mỗi khi mở app. File nhạc chỉ tải về khi phát lần đầu (bài kế tiếp trong danh sách chờ được tải trước), sau đó nghe được khi không có mạng. Bài chưa tải về có dấu ☁ nhỏ.
+- **Xóa bài:** xóa file trong `music\` rồi chạy `them_nhac.bat --prune`; lần đồng bộ sau, bài tự biến mất khỏi iPhone.
+- **Sửa tên bài / nghệ sĩ / album** trong app (⋯ → Sửa thông tin) được lưu lên Supabase.
+- Nhạc nhập bằng nút **+** vẫn dùng như trước và chỉ nằm trên iPhone.
 
 ```
-music\  →  tools/gan_anh_bia.py  →  music-library\  →  tools/tai_len.py  →  Supabase (kho riêng tư)
+music\  →  tools/gan_anh_bia.py  →  music-library\  →  tools/tai_len.py  →  Supabase (kho riêng tư)  →  app trên iPhone
 ```
 Thư mục `music\` và `music-library\` nằm trong `.gitignore`: **nhạc không bao giờ được đưa lên GitHub** (repo và trang GitHub Pages là công khai).
 
@@ -73,13 +85,13 @@ Cài thư viện một lần: `py -m pip install mutagen pillow`
 - `--dry-run` để xem trước, `--prune` để xóa trên Supabase những bài đã xóa khỏi thư mục.
 
 ```
-py tools/gan_anh_bia.py
-py tools/tai_len.py --dry-run
-py tools/tai_len.py
+them_nhac.bat                  # = py tools/gan_anh_bia.py rồi py tools/tai_len.py
+them_nhac.bat --prune          # thêm: xóa trên Supabase những bài đã xóa khỏi music\
+py tools/tai_len.py --dry-run  # xem trước sẽ tải lên những gì
 ```
 
 ## Kiểm thử (dành cho người sửa code)
-Code web app chia làm 2 file: `lib.js` chứa các hàm đọc thông tin bài hát và tiện ích, còn `app.js` chứa giao diện, trình phát và cơ sở dữ liệu.
+Code web app chia làm 3 file: `lib.js` chứa các hàm đọc thông tin bài hát và tiện ích, `cloud.js` lo việc kết nối Supabase (đăng nhập, lấy danh sách bài, tải file), còn `app.js` chứa giao diện, trình phát, cơ sở dữ liệu và phần đồng bộ.
 Test nằm trong thư mục `tests/`. Cần Python 3 và Edge (hoặc Chrome):
 
 ```
@@ -90,6 +102,7 @@ py tests/run.py --serve    # mở trang test web app để xem trực tiếp tro
 ```
 
 - **Web app** (chạy trong trình duyệt headless): unit test cho `lib.js` (đọc thẻ ID3/M4A, thời lượng, tên file, tìm kiếm không dấu) và test tích hợp chạy app thật (nhập nhạc, lưu trữ, ảnh bìa, tìm kiếm, playlist, phát nhạc, hẹn giờ, xóa bài, mở lại app).
-- **Script Python**: chạy với một máy chủ Supabase **giả** (`tests/fake_supabase.py`), không đụng tới project thật. Việc kiểm tra quy tắc phân quyền trên project thật do `tools/kiem_tra_supabase.py` đảm nhận.
+- **Đồng bộ Supabase** (`tests/cloud.test.js`): app thật + máy chủ Supabase **giả** (`tests/fake_supabase.py`): đăng nhập, sai mật khẩu, đồng bộ thêm / sửa / xóa bài, tải nhạc khi phát, tải trước bài kế tiếp, tải tất cả, token hết hạn, phiên bị thu hồi, Supabase lỗi, đăng xuất.
+- **Script Python**: cũng chạy với máy chủ Supabase giả, không đụng tới project thật. Việc kiểm tra quy tắc phân quyền trên project thật do `tools/kiem_tra_supabase.py` đảm nhận.
 
 File nhạc và ảnh dùng để test do code tự tạo ra, không cần file thật.
