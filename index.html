@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Giai Điệu</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Giai Điệu">
+<meta name="theme-color" content="#101014">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <main id="view"></main>
+
+  <div id="mini" class="hidden">
+    <div class="mini-bar"><div id="miniProg"></div></div>
+    <div class="mini-in">
+      <div id="miniArt" class="cover sm"></div>
+      <div class="meta"><div id="miniTitle" class="t"></div><div id="miniArtist" class="s"></div></div>
+      <button id="miniLike" class="icbtn" aria-label="Thích"></button>
+      <button id="miniPlay" class="icbtn big" aria-label="Phát"></button>
+    </div>
+  </div>
+
+  <nav id="tabs">
+    <button data-tab="home" class="on"><span data-ic="home"></span><small>Trang chủ</small></button>
+    <button data-tab="search"><span data-ic="search"></span><small>Tìm kiếm</small></button>
+    <button data-tab="library"><span data-ic="library"></span><small>Thư viện</small></button>
+  </nav>
+</div>
+
+<section id="player" aria-hidden="true">
+  <div id="plGrab" class="pl-head">
+    <button id="plClose" class="icbtn" aria-label="Đóng" data-ic="down"></button>
+    <div class="pl-from"><small>ĐANG PHÁT</small><div id="plFrom"></div></div>
+    <button id="plMore" class="icbtn" aria-label="Thêm" data-ic="more"></button>
+  </div>
+  <div class="pl-art-wrap"><div id="plArt" class="cover xl"></div></div>
+  <div class="pl-info">
+    <div class="meta"><div id="plTitle" class="t"></div><div id="plArtist" class="s"></div></div>
+    <button id="plLike" class="icbtn" aria-label="Thích"></button>
+  </div>
+  <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Tua">
+  <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
+  <div class="ctrls">
+    <button id="bShuf" class="icbtn" aria-label="Ngẫu nhiên" data-ic="shuffle"></button>
+    <button id="bPrev" class="icbtn mid" aria-label="Bài trước" data-ic="prev"></button>
+    <button id="bPlay" class="playbig" aria-label="Phát"></button>
+    <button id="bNext" class="icbtn mid" aria-label="Bài tiếp" data-ic="next"></button>
+    <button id="bRep" class="icbtn" aria-label="Lặp lại"></button>
+  </div>
+  <div class="pl-foot">
+    <button id="bTimer" class="icbtn" aria-label="Hẹn giờ tắt" data-ic="moon"></button>
+    <span id="timerTxt"></span>
+    <button id="bQueue" class="icbtn" aria-label="Danh sách chờ" data-ic="queue"></button>
+  </div>
+</section>
+
+<div id="overlay" class="hidden"></div>
+<div id="toast"></div>
+<input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.aif,.aiff" hidden>
+<audio id="audio" playsinline preload="auto"></audio>
+<script src="app.js"></script>
+</body>
+</html>
