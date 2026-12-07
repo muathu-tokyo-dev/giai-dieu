@@ -36,7 +36,11 @@ Nguồn nhạc hợp pháp và miễn phí: jamendo.com, freemusicarchive.org, h
 Nhạc từ Apple Music có DRM nên không dùng được.
 
 ## Giới hạn cần biết
-- **Phát khi khóa màn hình:** iOS 16 đôi khi tạm dừng nhạc của web app khi tắt màn hình hoặc chuyển sang app khác lâu. Nếu gặp, mở lại app và nhấn phát. App native không bị lỗi này.
+- **Phát nền / khi khóa màn hình:** nhạc tiếp tục phát khi về màn hình chính hoặc khóa máy, điều khiển được từ màn hình khóa.
+  - App chuẩn bị sẵn bài kế tiếp trong lúc bài hiện tại đang phát, nên hết bài là chuyển ngay (tránh lỗi iOS 16/17 không tự chuyển bài khi chạy nền).
+  - iOS đôi khi vẫn tự dừng nhạc của web app cài trên màn hình chính (lỗi của WebKit, app không ngăn được). Khi đó chỉ cần mở lại app: nhạc tự phát tiếp từ chỗ dừng.
+  - Nếu iOS dừng nhạc quá thường xuyên: mở trang bằng **tab Safari** (không mở từ biểu tượng trên màn hình chính). Trong Safari, phát nền ổn định hơn. Lưu ý Safari có bộ nhớ riêng: đăng nhập ☁ một lần là có lại nhạc từ máy tính.
+  - App native (cài từ App Store) không bị các lỗi này.
 - **Dung lượng:** iOS 16 giới hạn bộ nhớ cho web app, khoảng 1 GB hoặc hơn tùy máy. Nút ⓘ trong Thư viện cho biết dung lượng đang dùng.
 - **Xóa app khỏi màn hình chính sẽ xóa luôn nhạc đã thêm vào app.** File gốc trong iCloud hoặc app Tệp vẫn còn.
 - **Khi cập nhật code:** tăng số phiên bản trong `sw.js` (ví dụ `giaidieu-v1` → `giaidieu-v2`), rồi chạy `git add -A`, `git commit -m "mô tả thay đổi"` và `git push`. Sau khoảng 1 phút, đóng hẳn app trên iPhone rồi mở lại (có thể cần mở lại 2 lần) để nhận bản mới.

@@ -1,6 +1,6 @@
 // Lưu giao diện app vào bộ nhớ đệm để mở được khi không có mạng.
 // Khi sửa code, tăng số phiên bản để iPhone tải bản mới.
-const CACHE = 'giaidieu-v5';
+const CACHE = 'giaidieu-v6';
 const ASSETS = ['./', 'index.html', 'style.css', 'lib.js', 'cloud.js', 'app.js', 'manifest.json', 'supabase/config.json',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

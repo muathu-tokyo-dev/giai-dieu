@@ -289,6 +289,7 @@ async function deleteTrack(id) {
 
 // Gỡ hẳn một bài khỏi iPhone: thông tin, file nhạc, ảnh bìa, playlist, danh sách chờ.
 async function removeLocal(id) {
+  dropPrep(id);
   await dbDel('tracks', id); await dbDel('blobs', id); await dbDel('art', id);
   S.tracks = S.tracks.filter(x => x.id !== id); S.byId.delete(id);
   S.artIds.delete(id); S.have.delete(id);
@@ -300,7 +301,7 @@ async function removeLocal(id) {
   if (S.orig) S.orig = S.orig.filter(x => x !== id);
   if (ci >= 0 && ci < S.qi) S.qi--;
   if (wasCur) {
-    audio.pause(); audio.removeAttribute('src');
+    resumeOnReturn = false; audio.pause(); audio.removeAttribute('src');
     if (S.qi >= S.queue.length) S.qi = S.queue.length - 1;
     if (S.qi >= 0) { S.needsLoad = true; S.pendingPos = 0; }
   }
@@ -434,7 +435,7 @@ async function loadTrack(autoplay, startAt = 0) {
   audio.src = curUrl;
   if (autoplay) { try { await audio.play(); } catch (e) { console.warn(e); } }
   updatePlayerUI(); updateMediaSession(); render(); saveState();
-  prefetchNext();
+  prepareNext();
 }
 
 function startQueue(ids, i, opts = {}) {
@@ -457,12 +458,12 @@ function setShuffle(on) {
     else if (S.orig) { const id = S.queue[S.qi]; S.queue = S.orig; S.orig = null; S.qi = Math.max(0, S.queue.indexOf(id)); }
   }
   toast(on ? 'Bật phát ngẫu nhiên' : 'Tắt phát ngẫu nhiên', 1200);
-  updatePlayerUI(); saveState();
+  updatePlayerUI(); saveState(); prepareNext();
 }
 function cycleRepeat() {
   S.repeat = { off: 'all', all: 'one', one: 'off' }[S.repeat];
   toast({ off: 'Tắt lặp lại', all: 'Lặp lại danh sách', one: 'Lặp lại bài này' }[S.repeat], 1200);
-  updatePlayerUI(); saveState();
+  updatePlayerUI(); saveState(); prepareNext();
 }
 function togglePlay() {
   if (!cur()) { if (S.tracks.length) startQueue(S.tracks.slice().sort(byTitle).map(t => t.id), 0, { shuffle: true, from: 'Tất cả bài hát' }); return; }
@@ -472,10 +473,54 @@ function togglePlay() {
 function next(auto) {
   if (!S.queue.length) return;
   if (auto && S.repeat === 'one') { audio.currentTime = 0; audio.play().catch(() => {}); return; }
-  if (S.qi < S.queue.length - 1) S.qi++;
-  else if (S.repeat === 'all' || !auto) S.qi = 0;
-  else { audio.pause(); audio.currentTime = 0; updatePlayerUI(); return; }
+  let i;
+  if (S.qi < S.queue.length - 1) i = S.qi + 1;
+  else if (S.repeat === 'all' || !auto) i = 0;
+  else { resumeOnReturn = false; audio.pause(); audio.currentTime = 0; updatePlayerUI(); return; }
+  if (switchToPrepared(i)) return;
+  S.qi = i;
   loadTrack(true);
+}
+
+/* ---------------- chuyển bài liền mạch khi chạy nền ----------------
+   Khi app chạy nền hoặc khóa màn hình, iOS có thể tạm dừng JavaScript ngay khi một bài vừa hết,
+   nên bài kế tiếp không kịp phát nếu còn phải chờ đọc IndexedDB hay tải mạng. Vì vậy trong lúc
+   bài hiện tại đang phát, ta chuẩn bị sẵn bài kế tiếp (tải về + tạo link); hết bài thì đổi nguồn
+   phát ngay trong sự kiện "ended", không có bước chờ nào. */
+let prep = null; // { id, url }
+function nextId() {
+  const i = S.qi < S.queue.length - 1 ? S.qi + 1 : (S.repeat === 'all' && S.queue.length ? 0 : -1);
+  return i >= 0 ? S.queue[i] : null;
+}
+function dropPrep(id) {
+  if (!prep || (id && prep.id !== id)) return;
+  if (prep.url !== curUrl) URL.revokeObjectURL(prep.url);
+  prep = null;
+}
+async function prepareNext() {
+  const id = nextId();
+  if (!id || id === curLoadedId) { dropPrep(); return; }
+  if (prep && prep.id === id) return;
+  const t = S.byId.get(id); if (!t) return;
+  try {
+    if (t.cloud && !S.have.has(id)) await downloadTrack(t);
+    const blob = await dbGet('blobs', id);
+    if (!blob || nextId() !== id || (prep && prep.id === id)) return; // danh sách chờ đã đổi trong lúc chuẩn bị
+    dropPrep(); prep = { id, url: URL.createObjectURL(blob) };
+  } catch (e) { /* mất mạng: lúc hết bài sẽ thử tải lại như bình thường */ }
+}
+function switchToPrepared(i) {
+  const id = S.queue[i];
+  if (!prep || prep.id !== id) return false;
+  const url = prep.url; prep = null;
+  if (curUrl) URL.revokeObjectURL(curUrl);
+  curUrl = url; curLoadedId = id; retried = false; countedId = null; loadSeq++;
+  S.qi = i; S.needsLoad = false; S.pendingPos = 0;
+  audio.src = url;
+  audio.play().catch(() => {});
+  // Phần còn lại không gấp: làm sau, khi trình duyệt rảnh.
+  setTimeout(() => { updatePlayerUI(); updateMediaSession(); render(); saveState(); prepareNext(); }, 0);
+  return true;
 }
 function prev() {
   if (!S.queue.length) return;
@@ -487,12 +532,12 @@ function playNext(id) {
   if (!cur()) { startQueue([id], 0); return; }
   S.queue.splice(S.qi + 1, 0, id);
   if (S.orig) S.orig.push(id);
-  toast('Sẽ phát tiếp theo'); saveState();
+  toast('Sẽ phát tiếp theo'); saveState(); prepareNext();
 }
 function addToQueue(id) {
   if (!cur()) { startQueue([id], 0); return; }
   S.queue.push(id); if (S.orig) S.orig.push(id);
-  toast('Đã thêm vào danh sách chờ'); saveState();
+  toast('Đã thêm vào danh sách chờ'); saveState(); prepareNext();
 }
 
 audio.addEventListener('loadedmetadata', () => {
@@ -513,7 +558,7 @@ audio.addEventListener('play', () => {
 audio.addEventListener('pause', () => { updatePlayerUI(); saveState(); });
 audio.addEventListener('ended', () => {
   if (audio.src === silentUrl) return;
-  if (S.sleepEnd) { S.sleepEnd = false; updateTimerTxt(); audio.currentTime = 0; updatePlayerUI(); return; }
+  if (S.sleepEnd) { S.sleepEnd = false; resumeOnReturn = false; updateTimerTxt(); audio.currentTime = 0; updatePlayerUI(); return; }
   next(true);
 });
 let lastSave = 0;
@@ -554,9 +599,12 @@ async function updateMediaSession() {
 }
 if ('mediaSession' in navigator) {
   const ms = navigator.mediaSession, set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
-  set('play', () => togglePlay()); set('pause', () => audio.pause());
+  set('play', () => togglePlay()); set('pause', () => { resumeOnReturn = false; audio.pause(); });
   set('previoustrack', () => prev()); set('nexttrack', () => next(false));
   set('seekto', d => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
+  set('seekbackward', null); set('seekforward', null);
+  audio.addEventListener('play', () => { if (audio.src !== silentUrl) ms.playbackState = 'playing'; });
+  audio.addEventListener('pause', () => { ms.playbackState = 'paused'; });
 }
 
 /* ---------------- giao diện trình phát ---------------- */
@@ -648,7 +696,7 @@ function showQueue() {
     const rm = e.target.closest('[data-rm]');
     if (rm) { const i = +rm.dataset.rm; const id = S.queue[i]; S.queue.splice(i, 1);
       if (S.orig) { const k = S.orig.indexOf(id); if (k >= 0) S.orig.splice(k, 1); }
-      saveState(); showQueue(); return; }
+      saveState(); prepareNext(); showQueue(); return; }
     const r = e.target.closest('[data-qi]');
     if (r && +r.dataset.qi !== S.qi) { S.qi = +r.dataset.qi; closeOverlay(); loadTrack(true); }
   });
@@ -673,6 +721,7 @@ function timerMenu() {
 function checkSleep() {
   if (!S.sleepAt || Date.now() < S.sleepAt) return;
   S.sleepAt = 0; clearTimeout(S.sleepTimer);
+  resumeOnReturn = false;
   if (!audio.paused) { audio.pause(); toast('Đã dừng theo hẹn giờ'); }
   updateTimerTxt();
 }
@@ -704,7 +753,23 @@ function restoreState() {
     if (S.qi >= 0) { S.needsLoad = true; S.pendingPos = st.pos || 0; }
   } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); else updateTimerTxt(); });
+/* iOS đôi khi tự dừng nhạc của web app khi chạy nền / khóa màn hình (lỗi của WebKit), và có lúc không cho
+   phát lại từ màn hình khóa. Ghi nhớ lúc rời app nhạc có đang phát không; mở lại app mà nhạc đã bị dừng
+   không phải do bạn (bấm dừng, hẹn giờ, hết danh sách) thì tự phát tiếp. */
+let resumeOnReturn = false;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    resumeOnReturn = !audio.paused && audio.src !== silentUrl;
+    saveState();
+    return;
+  }
+  updateTimerTxt();
+  if (resumeOnReturn && cur() && audio.paused) {
+    if (S.needsLoad) loadTrack(true, S.pendingPos);
+    else audio.play().then(() => toast('Tiếp tục phát', 1500)).catch(() => {});
+  }
+  resumeOnReturn = false;
+});
 window.addEventListener('pagehide', saveState);
 
 /* ---------------- đồng bộ với Supabase ---------------- */
@@ -739,14 +804,9 @@ async function downloadOne(id) {
   } catch (e) { toast('Không tải được: ' + e.message, 3500); }
 }
 async function removeDownload(id) {
+  dropPrep(id);
   await dbDel('blobs', id); S.have.delete(id); markRow(id);
   toast('Đã xóa bản tải về. Bài vẫn còn trên mây, phát lại sẽ tự tải.');
-}
-// Tải trước bài kế tiếp để chuyển bài liền mạch (kể cả khi đang khóa màn hình).
-function prefetchNext() {
-  const id = S.queue[S.qi + 1] || (S.repeat === 'all' ? S.queue[0] : null);
-  const t = id && S.byId.get(id);
-  if (t && t.cloud && !S.have.has(id)) downloadTrack(t).catch(() => {});
 }
 // Không tải được bài (thường do mất mạng): nhảy tới bài kế tiếp đã có trên máy.
 function skipToDownloaded() {
@@ -801,6 +861,7 @@ async function syncCloud({ quiet = false } = {}) {
           const fileChanged = !t.cloud || t.cloud.sha !== cloud.sha || t.cloud.audio !== cloud.audio;
           const coverChanged = !t.cloud || t.cloud.cover !== cloud.cover || fileChanged;
           const metaChanged = Object.keys(meta).some(k => t[k] !== meta[k]);
+          if (fileChanged) dropPrep(t.id);
           if (fileChanged && S.have.has(t.id)) { await dbDel('blobs', t.id); S.have.delete(t.id); } // bản cũ: tải lại khi phát
           if (coverChanged && S.artIds.has(t.id)) {
             await dbDel('art', t.id); S.artIds.delete(t.id);

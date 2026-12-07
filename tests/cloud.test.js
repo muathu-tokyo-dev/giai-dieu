@@ -80,6 +80,55 @@ test('[cloud] phát bài chưa tải: tự tải về rồi phát, tải trướ
   ok(view().querySelector(`.row[data-id="${ids.A}"] .cl`).classList.contains('hidden'), 'dấu ☁ phải ẩn khi đã tải');
 });
 
+test('[nền] hết bài: chuyển NGAY sang bài kế tiếp đã chuẩn bị sẵn (không chờ IndexedDB / mạng)', async () => {
+  // Khi khóa màn hình, iOS có thể dừng JavaScript ngay khi bài hết: mọi bước "chờ" đều làm mất bài kế tiếp.
+  const a = w.document.querySelector('#audio');
+  await until(() => { const p = w.eval('prep'); return p && p.id === ids.B; }, 4000, 'chưa chuẩn bị sẵn bài kế tiếp');
+  const url = w.eval('prep').url;
+  a.dispatchEvent(new Event('ended'));
+  // Kiểm tra ngay, cùng một lượt chạy, không có await nào ở giữa:
+  eq(w.eval('curLoadedId'), ids.B, 'chưa đổi bài ngay trong sự kiện ended');
+  eq(a.src, url, 'nguồn phát chưa được đổi ngay');
+  eq(S().qi, 1);
+  await until(() => !a.paused, 3000, 'bài kế tiếp không phát');
+  // Lặp lại danh sách: bài kế tiếp của bài cuối là bài đầu, cũng phải được chuẩn bị sẵn.
+  w.cycleRepeat();   // off -> all
+  await until(() => { const p = w.eval('prep'); return p && p.id === ids.A; }, 4000, 'chưa chuẩn bị bài đầu khi lặp danh sách');
+  a.dispatchEvent(new Event('ended'));
+  eq(w.eval('curLoadedId'), ids.A, 'lặp danh sách: chưa quay về bài đầu ngay');
+  w.cycleRepeat(); w.cycleRepeat();   // all -> one -> off
+  eq(S().repeat, 'off');
+  a.pause();
+});
+
+test('[nền] nút "bài tiếp" trên màn hình khóa cũng chuyển ngay', async () => {
+  const a = w.document.querySelector('#audio');
+  w.startQueue([ids.A, ids.B], 0);
+  await until(() => w.eval('curLoadedId') === ids.A && (w.eval('prep') || {}).id === ids.B, 4000, 'chưa sẵn sàng');
+  w.next(false);   // màn hình khóa gọi next(false) qua Media Session
+  eq(w.eval('curLoadedId'), ids.B, 'nút bài tiếp chưa chuyển ngay');
+  a.pause();
+});
+
+test('[nền] iOS tự dừng nhạc lúc chạy nền: mở lại app thì phát tiếp; bạn tự dừng thì không', async () => {
+  const a = w.document.querySelector('#audio');
+  w.startQueue([ids.A, ids.B], 0);
+  await until(() => !a.paused && w.eval('curLoadedId') === ids.A, 4000, 'không phát');
+  const returnToApp = () => w.document.dispatchEvent(new Event('visibilitychange'));   // trong test, trang luôn "hiện"
+  // 1) Đang phát thì rời app, iOS tự dừng nhạc -> quay lại app: phát tiếp.
+  w.eval('resumeOnReturn = true'); a.pause();
+  returnToApp();
+  await until(() => !a.paused, 3000, 'không tự phát tiếp khi quay lại app');
+  // 2) Hẹn giờ tắt đã dừng nhạc lúc chạy nền -> quay lại app: KHÔNG tự phát.
+  w.eval('resumeOnReturn = true'); S().sleepAt = Date.now() - 1; w.checkSleep();
+  ok(a.paused, 'hẹn giờ phải dừng nhạc');
+  returnToApp(); await wait(300);
+  ok(a.paused, 'không được tự phát lại sau khi hẹn giờ đã dừng');
+  // 3) Không phát gì lúc rời app -> quay lại: giữ nguyên.
+  returnToApp(); await wait(300);
+  ok(a.paused, 'tự phát khi lúc rời app không phát gì');
+});
+
 test('[cloud] máy tính sửa file / sửa tên: đồng bộ cập nhật đúng', async () => {
   await ctl('update_track', { id: ids.A, row: { title: 'Lạc Trôi (Remix)', sha256: 'a2' }, audio: b64(audioA2) });
   await ctl('update_track', { id: ids.B, row: { title: 'Bùa Yêu (Live)' } });   // chỉ đổi tên, file không đổi
