@@ -499,7 +499,9 @@ audio.addEventListener('loadedmetadata', () => {
   if (audio.src === silentUrl) return;
   if (S.pendingPos) { try { audio.currentTime = S.pendingPos; } catch (e) {} S.pendingPos = 0; }
   const t = cur();
-  if (t && isFinite(audio.duration) && Math.abs((t.duration || 0) - audio.duration) > 2) { t.duration = audio.duration; saveTrack(t); }
+  // Sửa thời lượng ước tính sai của nhạc nhập bằng nút +. Bài từ máy tính đã có thời lượng chính xác
+  // (đọc bằng mutagen khi tải lên) nên giữ nguyên.
+  if (t && !t.cloud && isFinite(audio.duration) && Math.abs((t.duration || 0) - audio.duration) > 2) { t.duration = audio.duration; saveTrack(t); }
 });
 audio.addEventListener('play', () => {
   updatePlayerUI();
@@ -533,7 +535,9 @@ audio.addEventListener('error', async () => {
       return;
     } catch (e) {}
   }
-  toast('Không phát được bài này, chuyển bài tiếp'); setTimeout(() => next(true), 800);
+  const code = audio.error ? audio.error.code : 0;
+  const why = { 2: 'lỗi mạng', 3: 'file bị hỏng', 4: 'định dạng iPhone không hỗ trợ' }[code] || 'không rõ lý do';
+  toast(`Không phát được bài này (${why}, mã ${code}), chuyển bài tiếp`, 4000); setTimeout(() => next(true), 800);
 });
 
 async function updateMediaSession() {
@@ -712,11 +716,11 @@ const downloading = new Map(); // id -> Promise<Blob>: không tải trùng một
 function downloadTrack(t, onProgress) {
   if (downloading.has(t.id)) return downloading.get(t.id);
   const p = (async () => {
-    const sha = t.cloud.sha;
-    const blob = await Cloud.download(t.cloud.audio, onProgress);
+    const sha = t.cloud.sha, path = t.cloud.audio;
+    const blob = await Cloud.download(path, onProgress);
     const typed = blob.type ? blob : new Blob([blob], { type: t.cloud.mime || 'audio/mpeg' });
     // Bài có thể đã bị xóa hoặc thay file trong lúc tải: khi đó bỏ bản vừa tải.
-    if (S.byId.get(t.id) === t && t.cloud && t.cloud.sha === sha) {
+    if (S.byId.get(t.id) === t && t.cloud && t.cloud.sha === sha && t.cloud.audio === path) {
       await dbPut('blobs', typed, t.id); S.have.add(t.id);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       markRow(t.id);
@@ -793,7 +797,8 @@ async function syncCloud({ quiet = false } = {}) {
           t = { id: r.id, ...meta, addedAt: Date.parse(r.created_at) || Date.now(), playCount: 0, lastPlayed: 0, liked: false, cloud };
           await saveTrack(t); addTrackToState(t); res.added++;
         } else {
-          const fileChanged = !t.cloud || t.cloud.sha !== cloud.sha;
+          // File đổi khi nội dung đổi, hoặc khi đường dẫn trên kho đổi (mỗi phiên bản file nằm ở một đường dẫn mới).
+          const fileChanged = !t.cloud || t.cloud.sha !== cloud.sha || t.cloud.audio !== cloud.audio;
           const coverChanged = !t.cloud || t.cloud.cover !== cloud.cover || fileChanged;
           const metaChanged = Object.keys(meta).some(k => t[k] !== meta[k]);
           if (fileChanged && S.have.has(t.id)) { await dbDel('blobs', t.id); S.have.delete(t.id); } // bản cũ: tải lại khi phát

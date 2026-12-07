@@ -1,5 +1,5 @@
 """Test cho tools/gan_anh_bia.py và tools/tai_len.py.   Chạy:  py -m unittest discover -s tests -v"""
-import contextlib, hashlib, io, json, os, shutil, struct, sys, tempfile, unittest
+import contextlib, hashlib, urllib.parse, io, json, os, shutil, struct, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -229,7 +229,7 @@ class TaiLenTest(TempDir):
         self.assertAlmostEqual(r['duration'], 400 * 1152 / 44100, places=1)
         src = (self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3').read_bytes()
         self.assertEqual(r['sha256'], hashlib.sha256(src).hexdigest())
-        self.assertEqual(r['audio_path'], f'{self.uid}/music/{r["id"]}.mp3')
+        self.assertEqual(r['audio_path'], f'{self.uid}/music/{r["id"]}-{r["sha256"][:12]}.mp3', 'đường dẫn phải kèm mã băm')
         self.assertEqual(self.fake.objects[('library', r['audio_path'])], (src, 'audio/mpeg'), 'file nhạc trên kho khác bản gốc')
         cover, mime = self.fake.objects[('library', r['cover_path'])]
         img = Image.open(io.BytesIO(cover))
@@ -266,8 +266,38 @@ class TaiLenTest(TempDir):
         self.assertNotEqual(new['sha256'], old['sha256'])
         self.assertIsNone(new['cover_path'])
         self.assertNotIn(('library', old['cover_path']), self.fake.objects, 'ảnh bìa cũ phải bị xóa')
+        self.assertNotEqual(new['audio_path'], old['audio_path'], 'bản mới phải nằm ở đường dẫn mới (không ghi đè)')
+        self.assertNotIn(('library', old['audio_path']), self.fake.objects, 'file nhạc cũ phải bị xóa')
         self.assertEqual(self.fake.objects[('library', new['audio_path'])][0], p.read_bytes())
         self.assertIn('Cập nhật: 1', out)
+
+    def test_khong_bao_gio_ghi_de_file_tren_kho(self):
+        self.upload()
+        p = self.lib / 'Sơn Tùng M-TP - Lạc Trôi.mp3'
+        t = ID3(p); t.setall('TIT2', [TIT2(encoding=3, text='Lạc Trôi 2')]); t.save(p, v2_version=3)
+        before = set(k[1] for k in self.fake.objects)
+        n = len(self.fake.log)
+        self.upload()
+        posts = [urllib.parse.unquote(q.split('/storage/v1/object/library/', 1)[1]) for m, q in self.fake.log[n:]
+                 if m == 'POST' and '/storage/v1/object/library/' in q]
+        self.assertTrue(posts, 'phải tải bản mới lên')
+        self.assertFalse(set(posts) & before, 'không được ghi đè lên file đã có (CDN sẽ trả bản cũ)')
+
+    def test_bai_cu_o_duong_dan_kieu_cu_duoc_chuyen_sang_duong_dan_moi(self):
+        # Bài tải lên bằng bản script cũ: đường dẫn không kèm mã băm, có thể bị CDN trả về bản cũ.
+        self.upload()
+        r = self.rows()['Album/Battery Girl.m4a']
+        legacy = f'{self.uid}/music/{r["id"]}.m4a'
+        self.fake.objects[('library', legacy)] = self.fake.objects.pop(('library', r['audio_path']))
+        r['audio_path'] = legacy
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        r = self.rows()['Album/Battery Girl.m4a']
+        self.assertEqual(r['audio_path'], f'{self.uid}/music/{r["id"]}-{r["sha256"][:12]}.m4a')
+        self.assertNotIn(('library', legacy), self.fake.objects, 'file ở đường dẫn cũ phải bị xóa')
+        self.assertIn('Cập nhật: 1  ·  Không đổi: 2', out)
+        code, out = self.upload()
+        self.assertIn('Không đổi: 3', out, 'lần chạy sau không được tải lại')
 
     def test_bai_bi_xoa_chi_bao_tru_khi_prune(self):
         self.upload(); r = self.rows()['Đen Vâu - Bài Này Chill Phết.mp3']

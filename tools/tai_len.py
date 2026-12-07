@@ -7,7 +7,8 @@ Quy trình:
 Với mỗi file nhạc, script đọc tên bài / nghệ sĩ / album / thời lượng / ảnh bìa ngay trong file, rồi:
   - bài mới: tải file nhạc và ảnh bìa (thu nhỏ còn 600x600, JPEG) lên kho riêng tư, ghi một dòng vào bảng tracks;
   - bài đã có và file không đổi: bỏ qua (so bằng mã băm SHA-256, nên chạy lại bao nhiêu lần cũng được);
-  - bài đã có nhưng file đã sửa (ví dụ gắn ảnh mới): tải lại và cập nhật, giữ nguyên mã bài;
+  - bài đã có nhưng file đã sửa (ví dụ gắn ảnh mới): tải bản mới lên một đường dẫn MỚI rồi cập nhật,
+    giữ nguyên mã bài, xóa bản cũ (không ghi đè, để CDN của Supabase không trả về bản cũ);
   - bài có trên Supabase nhưng đã bị xóa khỏi thư mục: chỉ báo lại; thêm --prune để xóa luôn trên Supabase.
 
 Đăng nhập bằng TÀI KHOẢN CỦA BẠN (email + mật khẩu), không dùng khóa bí mật, nên script chỉ đọc / ghi được
@@ -132,6 +133,14 @@ class Supabase:
         paths = [p for p in paths if p]
         if paths:
             self._req('DELETE', f'/storage/v1/object/{self.bucket}', {'prefixes': paths})
+
+
+def object_paths(uid, tid, ext, digest, has_cover):
+    """Đường dẫn file nhạc / ảnh bìa trên kho, có kèm 12 ký tự đầu mã băm nội dung.
+    Mỗi phiên bản file nằm ở một đường dẫn MỚI: không bao giờ ghi đè, vì CDN của Supabase (gói Free)
+    có thể tiếp tục trả về bản cũ nếu ghi đè lên đường dẫn cũ."""
+    v = digest[:12]
+    return f'{uid}/music/{tid}-{v}{ext}', (f'{uid}/covers/{tid}-{v}.jpg' if has_cover else None)
 
 
 def load_env(path):
@@ -260,7 +269,8 @@ def main(argv=None):
         old = by_source.get(src)
         try:
             digest = sha256(path)
-            if old and old['sha256'] == digest:
+            ext = path.suffix.lower()
+            if old and old['sha256'] == digest and old['audio_path'] == object_paths(sb.uid, old['id'], ext, digest, False)[0]:
                 same.append(src); continue
             if not old and digest in by_sha:
                 dup.append((src, by_sha[digest]['source_name'])); continue
@@ -282,9 +292,7 @@ def main(argv=None):
                 (updated if old else added).append(src); continue
 
             tid = old['id'] if old else str(uuid.uuid4())
-            ext = path.suffix.lower()
-            audio_path = f'{sb.uid}/music/{tid}{ext}'
-            cover_path = f'{sb.uid}/covers/{tid}.jpg' if cover else None
+            audio_path, cover_path = object_paths(sb.uid, tid, ext, digest, bool(cover))
             # Gửi kèm mã bài (id) để dòng trong bảng khớp với đường dẫn file trên kho.
             row = {**info, 'id': tid, 'size': size, 'mime': MIME[ext], 'audio_path': audio_path,
                    'cover_path': cover_path, 'source_name': src, 'sha256': digest}

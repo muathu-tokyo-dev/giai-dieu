@@ -93,6 +93,30 @@ test('[cloud] máy tính sửa file / sửa tên: đồng bộ cập nhật đú
   eq((await w.eval('dbGet')('blobs', ids.A)).size, audioA2.length, 'phải tải bản mới');
 });
 
+test('[cloud] đường dẫn file trên kho đổi (cùng nội dung): bỏ bản đã tải, tải lại từ đường dẫn mới', async () => {
+  // Giống lúc tools/tai_len.py chuyển bài cũ sang đường dẫn có kèm mã băm (tránh CDN trả bản cũ).
+  ok(S().have.has(ids.A), 'bài A phải đang có trên máy');
+  const r = (await fakeState()).rows.find(x => x.id === ids.A);
+  const fresh = F.mp3Frames(160);
+  await ctl('update_track', { id: ids.A, row: { audio_path: r.audio_path.replace('.mp3', '-v2.mp3') }, audio: b64(fresh) });
+  const res = await w.syncCloud();
+  eq(res.updated, 1);
+  ok(!S().have.has(ids.A), 'phải bỏ bản đã tải khi đường dẫn đổi');
+  await w.downloadOne(ids.A);
+  eq((await w.eval('dbGet')('blobs', ids.A)).size, fresh.length, 'phải tải file ở đường dẫn mới');
+});
+
+test('[cloud] không ghi đè thời lượng của bài từ máy tính bằng số iPhone đọc được', async () => {
+  const r = await ctl('add_track', { email: C.email, row: { title: 'Thời lượng chuẩn', duration: 99, sha256: 'dur1' }, audio: b64(F.mp3Frames(50)) });
+  await w.syncCloud();
+  const a = w.document.querySelector('#audio');
+  w.startQueue([r.id], 0);
+  await until(() => w.eval('curLoadedId') === r.id && isFinite(a.duration) && a.duration > 0, 4000, 'không nạp được bài');
+  await wait(100);
+  eq(S().byId.get(r.id).duration, 99, 'thời lượng bị ghi đè');
+  a.pause();
+});
+
 test('[cloud] sửa thông tin trên iPhone được lưu lên Supabase', async () => {
   const p = w.editTrack(ids.B);
   await until(() => w.document.querySelector('#overlay form input[name=title]'));
