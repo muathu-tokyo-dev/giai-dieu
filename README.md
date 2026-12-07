@@ -49,8 +49,10 @@ Nhạc từ Apple Music có DRM nên không dùng được.
 Nhạc được lưu ở một kho **riêng tư** trên Supabase (gói Free: 1 GB, khoảng 150–200 bài). App trên iPhone đăng nhập một lần, sau đó tự lấy bài mới.
 
 **Mỗi lần thêm nhạc:**
-1. Chép file nhạc (`.mp3` / `.m4a`) vào thư mục `music\`, kèm ảnh bìa cùng tên nếu có (ví dụ `Vũ - Lạ Lùng.m4a` và `Vũ - Lạ Lùng.jpg`). Nên đặt tên file dạng `Nghệ sĩ - Tên bài`.
-2. Nháy đúp **`them_nhac.bat`** (gắn ảnh bìa + tên bài, rồi tải lên Supabase).
+1. Chép file nhạc (`.mp3` / `.m4a`) vào thư mục nhạc (mặc định `music\`, đổi được bằng `MUSIC_DIR` trong `.env`). Chỉ cần đặt tên file theo **tên bài**, ví dụ `Lạc Trôi.m4a`:
+   - **nghệ sĩ và album được tự tra** trên iTunes / Deezer (chỉ gửi đi tên bài). Nhiều bài trùng tên thì chỉ gán khi chắc chắn, hoặc khi các bài cùng thư mục cho thấy rõ nghệ sĩ; không chắc thì báo cáo liệt kê lựa chọn. Muốn tự chỉ định: đặt tên `Nghệ sĩ - Tên bài`;
+   - **ảnh bìa** (không bắt buộc): ảnh cùng tên đặt cạnh file nhạc, hoặc một ảnh `cover.jpg` dùng chung cho cả thư mục. Không có ảnh thì dùng ảnh có sẵn trong file, nếu vẫn không có thì tự tải ảnh 1000×1000 về, lưu cạnh file nhạc với cùng tên.
+2. Nháy đúp **`them_nhac.bat`** (chuẩn bị nhạc, rồi tải lên Supabase). Kết quả tra cứu được ghi nhớ trong `tra-cuu.json` ở thư mục nhạc, lần sau không tra lại.
 3. Trên iPhone: mở app, hoặc kéo trang xuống khi đang ở đầu trang. Bài mới hiện ra kèm ảnh bìa.
 
 **Trong app:** Thư viện → nút ☁ để đăng nhập (lần đầu), đồng bộ ngay, tải tất cả để nghe offline, xóa các bản đã tải, đăng xuất.
@@ -76,13 +78,13 @@ Thư mục `music\` và `music-library\` nằm trong `.gitignore`: **nhạc khô
 **Khóa bí mật** (secret / service_role) thì **không bao giờ** được đưa vào repo; các script ở đây cũng không cần tới nó, vì chúng đăng nhập bằng tài khoản của bạn.
 
 ### Các script (chạy trên máy tính)
-Cài thư viện một lần: `py -m pip install mutagen pillow av` (`them_nhac.bat` tự cài nếu thiếu).
+Cài thư viện một lần: `py -m pip install mutagen pillow av` (`them_nhac.bat` tự cài nếu thiếu). Cấu hình chung trong `.env`, xem mẫu `.env.example` (`tools/cau_hinh.py`).
 
-**`tools/gan_anh_bia.py`**: chuẩn bị nhạc (MP3 và M4A) trong `music\`, ghi kết quả ra `music-library\`. File gốc không bị sửa.
-- tìm ảnh cùng tên (`.jpg`, `.jpeg`, `.png`) để gắn làm ảnh bìa. Tên ảnh khác chút ít về ký hiệu vẫn khớp, ví dụ `1% Bài.m4a` với `1_ Bài.jpg`;
-- lấy nghệ sĩ và tên bài từ tên file dạng `Nghệ sĩ - Tên bài`. Tên file không đúng dạng thì giữ thông tin có sẵn trong file;
+**`tools/gan_anh_bia.py`**: chuẩn bị nhạc (MP3 và M4A) trong thư mục nhạc, ghi kết quả ra thư mục kết quả. File nhạc gốc không bị sửa (chỉ có thể thêm ảnh bìa tải về và `tra-cuu.json`).
+- **Nghệ sĩ:** tên file dạng `Nghệ sĩ - Tên bài` > thông tin có sẵn trong file > tự tra trên iTunes (giữ đúng dấu tiếng Việt), Deezer dự phòng (`tools/tra_cuu.py`). Chỉ gán khi chắc chắn: bỏ các bản remix / live / cover, và bản gốc phải đứng đầu ở cả hai nguồn; nếu không, dùng ngữ cảnh thư mục (phần lớn bài cùng thư mục cùng một nghệ sĩ). Sửa kết quả: đổi tên file, hoặc sửa trong `tra-cuu.json`. Tắt tra cứu: `--khong-tra-cuu` hoặc `TRA_CUU=khong` trong `.env`;
+- **Ảnh bìa:** ảnh cùng tên > `cover.jpg` / `folder.jpg` / `album.jpg` / `front.jpg` của thư mục > ảnh có sẵn trong file > tự tải từ iTunes / Deezer. Tên ảnh khác chút ít về ký hiệu vẫn khớp, ví dụ `1% Bài.m4a` với `1_ Bài.jpg`;
 - **M4A dạng DASH** (thường gặp khi tải từ YouTube / Google; iPhone không phát được) được tự đóng gói lại thành M4A thường. Chỉ chép nguyên dữ liệu âm thanh, không mã hóa lại, nên chất lượng giữ nguyên. `tai_len.py` từ chối tải lên file DASH chưa được đóng gói lại;
-- báo lại bài thiếu ảnh, ảnh hỏng, tên file sai dạng, ảnh quá lớn, ảnh không khớp bài nào (lưu vào `music-library\bao-cao.txt`).
+- báo cáo (lưu vào `bao-cao.txt` ở thư mục kết quả): nghệ sĩ đã tự tìm, ảnh đã tải, bài không chắc kèm lựa chọn, bài thiếu ảnh / thiếu nghệ sĩ, ảnh hỏng, ảnh quá lớn, ảnh không khớp bài nào.
 
 **`tools/tai_len.py`**: tải `music-library\` lên Supabase.
 - đọc tên bài / nghệ sĩ / album / thời lượng / ảnh bìa ngay trong file; ảnh bìa được thu nhỏ còn 600×600 để app hiện Thư viện nhanh mà không phải tải cả bài;

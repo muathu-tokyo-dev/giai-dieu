@@ -35,11 +35,10 @@ except ImportError:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from gan_anh_bia import is_fragmented, parse_name  # noqa: E402  (cùng cách đọc tên file "Nghệ sĩ - Tên bài")
+from cau_hinh import ENV_FILE, library_dir, load_env  # noqa: E402,F401  (load_env: kiem_tra_supabase.py dùng)
 
 HERE = Path(__file__).resolve().parent.parent           # thư mục giai-dieu
 CONFIG = HERE / 'supabase' / 'config.json'
-ENV_FILE = HERE / '.env'
-DEFAULT_DIR = HERE / 'music-library'
 MIME = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4'}
 MAX_FILE = 50 * 1024 * 1024                             # giới hạn mỗi file của gói Free (khớp supabase/setup.sql)
 FREE_QUOTA = 1024 * 1024 * 1024                         # dung lượng kho của gói Free
@@ -143,17 +142,6 @@ def object_paths(uid, tid, ext, digest, has_cover):
     return f'{uid}/music/{tid}-{v}{ext}', (f'{uid}/covers/{tid}-{v}.jpg' if has_cover else None)
 
 
-def load_env(path):
-    env = {}
-    if path.is_file():
-        for line in path.read_text(encoding='utf-8-sig').splitlines():
-            line = line.strip()
-            if line and not line.startswith('#') and '=' in line:
-                k, v = line.split('=', 1)
-                env[k.strip()] = v.strip().strip('"').strip("'")
-    return env
-
-
 def sha256(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -219,7 +207,7 @@ def mb(n):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Tải nhạc trong music-library lên Supabase.')
-    ap.add_argument('--dir', type=Path, default=DEFAULT_DIR, help=f'thư mục nhạc đã gắn ảnh (mặc định {DEFAULT_DIR})')
+    ap.add_argument('--dir', type=Path, help='thư mục nhạc đã xử lý (mặc định: LIBRARY_DIR trong .env, hoặc giai-dieu/music-library)')
     ap.add_argument('--dry-run', action='store_true', help='chỉ xem sẽ làm gì, không thay đổi gì trên Supabase')
     ap.add_argument('--prune', action='store_true', help='xóa trên Supabase những bài không còn trong thư mục')
     ap.add_argument('--config', type=Path, default=CONFIG, help=argparse.SUPPRESS)
@@ -230,7 +218,7 @@ def main(argv=None):
 
     cfg = json.loads(args.config.read_text(encoding='utf-8'))
     env = {**load_env(args.env_file), **{k: v for k, v in os.environ.items() if k.startswith('SUPABASE_')}}
-    folder = args.dir.resolve()
+    folder = (args.dir or library_dir(args.env_file)).resolve()
     if not folder.is_dir():
         print(f'Không tìm thấy thư mục {folder}. Hãy chạy  py tools/gan_anh_bia.py  trước.')
         return 2

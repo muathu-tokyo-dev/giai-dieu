@@ -1,39 +1,50 @@
-"""Gắn ảnh bìa và tên bài / nghệ sĩ cho file MP3 và M4A, chuẩn bị nhạc trước khi đưa vào Giai Điệu.
+"""Chuẩn bị nhạc (MP3 / M4A) trước khi đưa vào Giai Điệu: tên bài, nghệ sĩ, album, ảnh bìa.
 
 Với mỗi file MP3 / M4A trong thư mục nhạc:
-  - tìm ảnh cùng tên (.jpg, .jpeg hoặc .png) nằm cùng thư mục, rồi gắn làm ảnh bìa
-    (MP3: khung ID3 APIC; M4A: thẻ "covr"). Tên ảnh khác chút ít về ký hiệu vẫn khớp,
-    ví dụ "1% Battery Girl.m4a" và "1_ Battery Girl.jpg";
-  - lấy nghệ sĩ và tên bài từ tên file dạng "Nghệ sĩ - Tên bài". Nếu tên file không đúng dạng
-    thì giữ tên bài / nghệ sĩ đã có sẵn trong file (nếu có), và báo lại;
-  - M4A dạng phát trực tuyến (DASH, thường gặp khi tải từ YouTube / Google) được đóng gói lại thành
-    M4A thường vì iPhone (Safari) không phát được dạng DASH. Dữ liệu âm thanh giữ nguyên, không giảm chất lượng;
-  - ghi bản đã sửa sang thư mục kết quả, giữ nguyên cấu trúc thư mục con. File gốc không bị sửa.
-Các thông tin khác đã có sẵn trong file (album, năm, thể loại, …) được giữ nguyên.
+  - Tên bài / nghệ sĩ lấy từ tên file dạng "Nghệ sĩ - Tên bài". Tên file chỉ có tên bài thì dùng nghệ sĩ có sẵn
+    trong file; nếu file cũng không có, TỰ TRA trên iTunes (Apple) / Deezer theo tên bài. Chỉ gán khi chắc chắn;
+    không chắc (nhiều bài trùng tên) thì liệt kê các lựa chọn trong báo cáo để bạn quyết định.
+  - Ảnh bìa, theo thứ tự ưu tiên:
+      1. ảnh cùng tên với bài (.jpg / .jpeg / .png) đặt cạnh file nhạc; tên lệch chút ký hiệu vẫn khớp,
+         ví dụ "1% Battery Girl.m4a" và "1_ Battery Girl.jpg";
+      2. ảnh dùng chung cho cả thư mục: cover.jpg / folder.jpg / album.jpg / front.jpg (tiện cho một album);
+      3. ảnh có sẵn bên trong file nhạc;
+      4. tự tải ảnh 1000x1000 từ iTunes / Deezer, LƯU THÀNH "<tên bài>.jpg" cạnh file nhạc để bạn xem / thay.
+  - Kết quả tra cứu được ghi nhớ trong "tra-cuu.json" ở thư mục nhạc: lần sau không tra lại. Muốn sửa nghệ sĩ:
+    đổi tên file thành "Nghệ sĩ - Tên bài" (luôn được ưu tiên), hoặc sửa trực tiếp trong tra-cuu.json.
+  - M4A dạng phát trực tuyến (DASH, thường gặp khi tải từ YouTube / Google) được đóng gói lại thành M4A thường
+    vì iPhone (Safari) không phát được dạng DASH. Dữ liệu âm thanh giữ nguyên, không giảm chất lượng.
+  - Bản đã sửa ghi sang thư mục kết quả, giữ nguyên cấu trúc thư mục con. File nhạc gốc KHÔNG bị sửa
+    (chỉ có thể THÊM ảnh bìa tải về và file tra-cuu.json vào thư mục nhạc).
 Cuối cùng in báo cáo và lưu vào bao-cao.txt trong thư mục kết quả.
+
+Thư mục nhạc / kết quả mặc định: giai-dieu\\music và giai-dieu\\music-library; đổi bằng MUSIC_DIR / LIBRARY_DIR
+trong file .env. Tắt tra cứu trên mạng: TRA_CUU=khong trong .env, hoặc thêm --khong-tra-cuu.
 
 Cần thư viện:   py -m pip install mutagen av     (av = PyAV, chỉ cần khi có file M4A dạng DASH)
 Cách dùng (từ thư mục giai-dieu):
-    py tools/gan_anh_bia.py                    # đọc music\\, ghi ra music-library\\
-    py tools/gan_anh_bia.py --input D:\\Nhac --output D:\\Nhac-da-gan-anh
+    py tools/gan_anh_bia.py
+    py tools/gan_anh_bia.py --input D:\\Nhac --output D:\\Nhac-da-xu-ly
     py tools/gan_anh_bia.py --dry-run          # chỉ báo cáo, không ghi file nào
 """
-import argparse, os, re, shutil, struct, sys, unicodedata
+import argparse, json, os, re, shutil, struct, sys, unicodedata
 from pathlib import Path
 
 try:
-    from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, APIC
+    from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, APIC
     from mutagen.mp4 import MP4, MP4Cover
 except ImportError:
     sys.exit('Thiếu thư viện mutagen. Cài bằng lệnh:  py -m pip install mutagen')
 
-HERE = Path(__file__).resolve().parent.parent          # thư mục giai-dieu
-DEFAULT_IN = HERE / 'music'                            # cả hai thư mục đều nằm trong .gitignore
-DEFAULT_OUT = HERE / 'music-library'
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cau_hinh, tra_cuu  # noqa: E402
+
 MUSIC_EXTS = ('.mp3', '.m4a')
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png')                 # thứ tự ưu tiên khi có nhiều ảnh cùng tên
+FOLDER_COVERS = ('cover', 'folder', 'album', 'front')  # ảnh dùng chung cho cả thư mục
 OTHER_AUDIO = {'.aac', '.wav', '.flac', '.aif', '.aiff', '.ogg', '.opus', '.wma'}
 BIG_IMAGE = 1024 * 1024                                # ảnh lớn hơn 1 MB làm file nặng và tốn bộ nhớ iPhone
+CACHE_NAME = 'tra-cuu.json'
 
 # Giống cách app Giai Điệu đọc tên file (lib.js): bỏ số thứ tự bài ở đầu ("01 ", "3. ", "12 - "),
 # nhưng không bỏ số thuộc tên nghệ sĩ ("50 Cent - …", "1975 - …").
@@ -74,7 +85,22 @@ def image_mime(data):
     return None
 
 
-def tag_mp3(path, artist, title, keep_existing, img_data, img_mime):
+def read_existing(path):
+    """Thông tin có sẵn trong file: {'title', 'artist', 'album', 'art': có ảnh bìa bên trong không}."""
+    first = lambda v: str(v[0]).strip() if v else ''
+    if path.suffix.lower() == '.m4a':
+        t = MP4(path).tags or {}
+        return {'title': first(t.get('\xa9nam')), 'artist': first(t.get('\xa9ART')) or first(t.get('aART')),
+                'album': first(t.get('\xa9alb')), 'art': bool(t.get('covr'))}
+    try:
+        t = ID3(path)
+    except ID3NoHeaderError:
+        return {'title': '', 'artist': '', 'album': '', 'art': False}
+    return {'title': first(t.get('TIT2')), 'artist': first(t.get('TPE1')) or first(t.get('TPE2')),
+            'album': first(t.get('TALB')), 'art': bool(t.getall('APIC'))}
+
+
+def tag_mp3(path, artist, title, keep_existing, img_data, img_mime, album=None):
     try:
         tags = ID3(path)
     except ID3NoHeaderError:
@@ -83,6 +109,8 @@ def tag_mp3(path, artist, title, keep_existing, img_data, img_mime):
         tags.setall('TIT2', [TIT2(encoding=3, text=title)])
     if artist:
         tags.setall('TPE1', [TPE1(encoding=3, text=artist)])
+    if album and not tags.get('TALB'):
+        tags.setall('TALB', [TALB(encoding=3, text=album)])
     if img_data:
         tags.delall('APIC')
         tags.add(APIC(encoding=3, mime=img_mime, type=3, desc='Cover', data=img_data))
@@ -90,7 +118,7 @@ def tag_mp3(path, artist, title, keep_existing, img_data, img_mime):
     tags.save(path, v2_version=3)
 
 
-def tag_m4a(path, artist, title, keep_existing, img_data, img_mime):
+def tag_m4a(path, artist, title, keep_existing, img_data, img_mime, album=None):
     f = MP4(path)
     if f.tags is None:
         f.add_tags()
@@ -99,6 +127,8 @@ def tag_m4a(path, artist, title, keep_existing, img_data, img_mime):
         t['\xa9nam'] = [title]
     if artist:
         t['\xa9ART'] = [artist]
+    if album and not t.get('\xa9alb'):
+        t['\xa9alb'] = [album]
     if img_data:
         fmt = MP4Cover.FORMAT_PNG if img_mime == 'image/png' else MP4Cover.FORMAT_JPEG
         t['covr'] = [MP4Cover(img_data, imageformat=fmt)]
@@ -160,8 +190,9 @@ def remux_m4a(src, dst):
 
 
 def scan(src):
-    """Tìm file nhạc và ảnh. Trả về (danh sách nhạc, ảnh theo khóa chính xác, ảnh theo khóa lỏng, số file nhạc khác)."""
-    music, exact, loose, other = [], {}, {}, 0
+    """Tìm file nhạc và ảnh. Trả về (nhạc, ảnh theo khóa chính xác, ảnh theo khóa lỏng, ảnh chung theo thư mục,
+    số file nhạc định dạng khác)."""
+    music, exact, loose, folder, other = [], {}, {}, {}, 0
     for p in sorted(src.rglob('*')):
         if not p.is_file():
             continue
@@ -169,11 +200,16 @@ def scan(src):
         if ext in MUSIC_EXTS:
             music.append(p)
         elif ext in IMAGE_EXTS:
+            if key(p.stem) in FOLDER_COVERS:
+                folder.setdefault(p.parent, []).append(p)
+                continue
             exact.setdefault((p.parent, key(p.stem)), []).append(p)
             loose.setdefault((p.parent, loose_key(p.stem)), []).append(p)
         elif ext in OTHER_AUDIO:
             other += 1
-    return music, exact, loose, other
+    order = lambda p: (FOLDER_COVERS.index(key(p.stem)), IMAGE_EXTS.index(p.suffix.lower()))
+    folder = {d: sorted(ps, key=order) for d, ps in folder.items()}
+    return music, exact, loose, folder, other
 
 
 def find_images(song, exact, loose, music):
@@ -189,30 +225,56 @@ def find_images(song, exact, loose, music):
     return []
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description='Gắn ảnh bìa và tên bài cho file MP3 / M4A.')
-    ap.add_argument('--input', type=Path, default=DEFAULT_IN, help=f'thư mục nhạc gốc (mặc định {DEFAULT_IN})')
-    ap.add_argument('--output', type=Path, default=DEFAULT_OUT, help=f'thư mục kết quả (mặc định {DEFAULT_OUT})')
+def load_cache(path):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def main(argv=None, lookup=None):
+    """lookup: đối tượng tra_cuu.Lookup (để kiểm thử mà không cần internet)."""
+    ap = argparse.ArgumentParser(description='Chuẩn bị nhạc MP3 / M4A: tên bài, nghệ sĩ, ảnh bìa.')
+    ap.add_argument('--input', type=Path, help='thư mục nhạc gốc (mặc định: MUSIC_DIR trong .env, hoặc giai-dieu\\music)')
+    ap.add_argument('--output', type=Path, help='thư mục kết quả (mặc định: LIBRARY_DIR trong .env, hoặc giai-dieu\\music-library)')
     ap.add_argument('--dry-run', action='store_true', help='chỉ báo cáo, không ghi file')
+    ap.add_argument('--khong-tra-cuu', action='store_true', help='không tự tra nghệ sĩ / ảnh bìa trên mạng')
+    ap.add_argument('--env-file', type=Path, default=cau_hinh.ENV_FILE, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
 
-    src, dst = args.input.resolve(), args.output.resolve()
+    src = (args.input or cau_hinh.music_dir(args.env_file)).resolve()
+    dst = (args.output or cau_hinh.library_dir(args.env_file)).resolve()
     if not src.is_dir():
-        sys.exit(f'Không tìm thấy thư mục nhạc: {src}')
+        sys.exit(f'Không tìm thấy thư mục nhạc: {src}\n(Đổi thư mục bằng MUSIC_DIR trong file .env)')
     if dst == src or src in dst.parents or dst in src.parents:
         sys.exit('Thư mục kết quả phải nằm ngoài thư mục nhạc gốc (và ngược lại).')
+    online = not args.khong_tra_cuu and cau_hinh.lookup_enabled(args.env_file)
+    lookup = lookup or (tra_cuu.Lookup() if online else None)
+    cache_path = src / CACHE_NAME
+    cache = load_cache(cache_path)
+    cache_dirty = False
 
-    music, exact, loose, other_audio = scan(src)
-    done, no_art, bad_name, bad_img, big_img, errors, remuxed = [], [], [], [], [], [], []
+    music, exact, loose, folder, other_audio = scan(src)
+    done, no_art, no_artist, bad_img, big_img, errors, remuxed = [], [], [], [], [], [], []
+    found, ambiguous, not_found, art_saved, lookup_errors = [], [], [], [], []
     used_images = set()
-    for song in music:
-        rel = song.relative_to(src)
-        artist, title = parse_name(song.stem)
 
+    # ---- Bước 1: đọc thông tin, tìm ảnh, tra cứu (chưa ghi file nào) ----
+    plan = []
+    for i, song in enumerate(music, 1):
+        rel = song.relative_to(src)
+        relkey = nfc(rel.as_posix())
+        artist, title = parse_name(song.stem)
+        try:
+            existing = read_existing(song)
+        except Exception:
+            existing = {'title': '', 'artist': '', 'album': '', 'art': False}   # file hỏng: bước gắn thẻ sẽ báo lỗi
+
+        # ảnh bìa: ảnh cùng tên > ảnh chung của thư mục > ảnh có sẵn trong file > tải từ mạng (bước 3)
         img_data = img_mime = None
-        cands = find_images(song, exact, loose, music)
+        cands = find_images(song, exact, loose, music) or folder.get(song.parent, [])
         if cands:
             img = cands[0]
             used_images.update(cands)
@@ -223,6 +285,82 @@ def main(argv=None):
                 img_data = None
             elif len(img_data) > BIG_IMAGE:
                 big_img.append((img.relative_to(src), len(img_data)))
+
+        # nghệ sĩ: tên file > thông tin trong file > tra cứu (ghi nhớ trong tra-cuu.json)
+        known_artist = artist or existing['artist']
+        has_art = bool(img_data) or existing['art']
+        hit = None
+        if not known_artist or not has_art:
+            query = {'title': title, 'artist': known_artist or ''}
+            hit = cache.get(relkey)
+            if hit and hit.get('query') != query:
+                hit = None                               # tên file / nghệ sĩ đã đổi: kết quả cũ không còn đúng
+            if hit and hit.get('status') == 'ambiguous' and 'choices' not in hit and online:
+                hit = None                               # ghi nhớ từ bản cũ, thiếu danh sách lựa chọn: tra lại
+            if not hit and online:
+                try:
+                    print(f'[{i}/{len(music)}] Tra cứu: {title}' + (f' ({known_artist})' if known_artist else ''), flush=True)
+                    hit = {'query': query, **lookup.find(title, known_artist or None)}
+                    cache[relkey] = hit; cache_dirty = True
+                except tra_cuu.LookupFailed as e:
+                    lookup_errors.append((rel, str(e)))
+        plan.append({'song': song, 'rel': rel, 'relkey': relkey, 'artist': artist, 'title': title, 'existing': existing,
+                     'img_data': img_data, 'img_mime': img_mime, 'has_art': has_art, 'known': known_artist, 'hit': hit})
+
+    # ---- Bước 2: bài "không chắc" -> dùng ngữ cảnh thư mục ----
+    # Nếu phần lớn các bài trong CÙNG thư mục thuộc một nghệ sĩ (ví dụ một album / một nhóm), và trong các
+    # lựa chọn của bài không chắc có đúng một lựa chọn của nghệ sĩ đó, thì chọn lựa chọn đó.
+    by_dir = {}
+    for p in plan:
+        h = p['hit']
+        name = p['known'] or (h.get('artist') if h and h.get('status') == 'ok' else '')
+        if name:
+            by_dir.setdefault(p['song'].parent, []).append(tra_cuu.artist_names(name))
+    for p in plan:
+        h = p['hit']
+        if p['known'] or not h or h.get('status') != 'ambiguous' or h.get('how') == 'thư mục':
+            continue
+        sets = by_dir.get(p['song'].parent, [])
+        counts = {}
+        for names in sets:
+            for n in names:
+                counts[n] = counts.get(n, 0) + 1
+        dominant = {n for n, c in counts.items() if c >= 3 and c >= 0.5 * len(sets)}
+        picks = [c for c in h.get('choices', []) if tra_cuu.artist_names(c['artist']) & dominant]
+        if dominant and len({tra_cuu.norm(c['artist']) for c in picks}) == 1:
+            c = picks[0]
+            p['hit'] = {'query': h['query'], 'status': 'ok', 'artist': c['artist'], 'album': c.get('album', ''),
+                        'art': c.get('art'), 'src': c.get('src', '?'), 'matched': c.get('title', ''), 'how': 'thư mục',
+                        'choices': h.get('choices', [])}
+            cache[p['relkey']] = p['hit']; cache_dirty = True
+
+    # ---- Bước 3: gắn thẻ, tải ảnh bìa còn thiếu, ghi file kết quả ----
+    for p in plan:
+        song, rel, artist, title, existing = p['song'], p['rel'], p['artist'], p['title'], p['existing']
+        img_data, img_mime, has_art, hit, album = p['img_data'], p['img_mime'], p['has_art'], p['hit'], None
+        if hit and hit.get('status') == 'ok':
+            if not p['known'] and hit.get('artist'):
+                artist = hit['artist']
+                how = 'đoán theo các bài cùng thư mục' if hit.get('how') == 'thư mục' else f"nguồn: {hit.get('src', '?')}"
+                found.append((rel, f"{hit['artist']} ({how})"))
+            if not existing['album'] and hit.get('album'):
+                album = hit['album']
+            if not has_art and hit.get('art') and lookup and not args.dry_run:
+                try:
+                    data = lookup.download_art(hit['art'])
+                    ext = '.png' if image_mime(data) == 'image/png' else '.jpg'
+                    saved = song.with_suffix(ext)        # lưu cạnh file nhạc, cùng tên với bài
+                    if not saved.exists():
+                        saved.write_bytes(data)
+                        art_saved.append(saved.relative_to(src))
+                        used_images.add(saved)
+                    img_data, img_mime, has_art = data, image_mime(data), True
+                except tra_cuu.LookupFailed as e:
+                    lookup_errors.append((rel, f'tải ảnh bìa: {e}'))
+        elif hit and hit.get('status') == 'ambiguous' and not p['known']:
+            ambiguous.append((rel, hit.get('options', [])))
+        elif hit and hit.get('status') == 'none' and not p['known']:
+            not_found.append(rel)
 
         try:
             dash = song.suffix.lower() == '.m4a' and is_fragmented(song)
@@ -238,7 +376,8 @@ def main(argv=None):
                 else:
                     shutil.copy2(song, tmp)              # chỉ sửa bản sao, không đụng file gốc
                 tagger = tag_m4a if song.suffix.lower() == '.m4a' else tag_mp3
-                tagger(tmp, artist, title, not artist, img_data, img_mime)
+                # Tên file không ghi nghệ sĩ thì giữ tên bài có sẵn trong file (nếu có).
+                tagger(tmp, artist, title, not parse_name(song.stem)[0], img_data, img_mime, album)
                 os.replace(tmp, out)
             except Exception as e:                       # file hỏng, thẻ lỗi, ổ đĩa đầy, …
                 errors.append((rel, str(e).strip() or 'không đọc được thông tin trong file, file có thể bị hỏng'))
@@ -247,26 +386,39 @@ def main(argv=None):
         if dash:
             remuxed.append(rel)
         done.append(rel)
-        if not artist:
-            bad_name.append(rel)
-        if not img_data:
+        if not (artist or existing['artist']):
+            no_artist.append(rel)
+        if not has_art:
             no_art.append(rel)
 
-    unused = sorted(p.relative_to(src) for ps in exact.values() for p in ps if p not in used_images)
+    if cache_dirty and not args.dry_run:
+        cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1, sort_keys=True), encoding='utf-8')
+
+    folder_imgs = {p for ps in folder.values() for p in ps}
+    unused = sorted(p.relative_to(src) for ps in exact.values() for p in ps if p not in used_images and p not in folder_imgs)
 
     lines = [f'Thư mục nhạc: {src}', f'Thư mục kết quả: {dst}' + ('  (chạy thử, không ghi file)' if args.dry_run else ''), '',
              f'Đã xử lý {len(done)}/{len(music)} file nhạc (MP3, M4A), {len(done) - len(no_art)} bài có ảnh bìa.']
     if other_audio:
         lines.append(f'Bỏ qua {other_audio} file nhạc định dạng khác (FLAC, WAV, …): script chỉ xử lý MP3 và M4A.')
+    if not online:
+        lines.append('Không tra cứu trên mạng (đã tắt). Chỉ dùng kết quả đã ghi nhớ trong tra-cuu.json.')
 
     def section(title, items, fmt=str):
         if items:
             lines.extend(['', f'{title} ({len(items)}):'] + [f'  - {fmt(x)}' for x in items])
 
+    section('Đã tự tìm nghệ sĩ (sai thì đổi tên file thành "Nghệ sĩ - Tên bài" rồi chạy lại)', found,
+            lambda x: f'{x[0]}  →  {x[1]}')
+    section('Đã tải ảnh bìa về thư mục nhạc (muốn thay thì ghi đè file ảnh này)', art_saved)
+    section('Không chắc nghệ sĩ, CHƯA gán (nhiều bài trùng tên). Đổi tên file thành "Nghệ sĩ - Tên bài" để chọn',
+            ambiguous, lambda x: f'{x[0]}: ' + ' | '.join(x[1]))
+    section('Không tìm thấy trên iTunes / Deezer (đổi tên file thành "Nghệ sĩ - Tên bài" để tự ghi)', not_found)
+    section('Không tra cứu được (mất mạng?), lần chạy sau sẽ thử lại', lookup_errors, lambda x: f'{x[0]}: {x[1]}')
     section('M4A dạng DASH đã đóng gói lại thành M4A thường để iPhone phát được (giữ nguyên chất lượng)', remuxed)
     section('Bài thiếu ảnh bìa', no_art)
+    section('Bài chưa có nghệ sĩ', no_artist)
     section('Ảnh hỏng hoặc không phải JPG/PNG thật (đã bỏ qua)', bad_img)
-    section('Tên file không đúng dạng "Nghệ sĩ - Tên bài" (giữ tên bài / nghệ sĩ có sẵn trong file, nếu có)', bad_name)
     section('Ảnh lớn hơn 1 MB (nên thu nhỏ còn khoảng 600x600 cho nhẹ)', big_img, lambda x: f'{x[0]}  ({x[1] / 1048576:.1f} MB)')
     section('Ảnh không khớp tên bài nào (có thể gõ sai tên?)', unused)
     section('Lỗi, KHÔNG tạo được file kết quả', errors, lambda x: f'{x[0]}: {x[1]}')
