@@ -1,7 +1,7 @@
 // Lưu giao diện app vào bộ nhớ đệm để mở được khi không có mạng.
 // Khi sửa code, tăng số phiên bản để iPhone tải bản mới.
-const CACHE = 'giaidieu-v1';
-const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json',
+const CACHE = 'giaidieu-v2';
+const ASSETS = ['./', 'index.html', 'style.css', 'lib.js', 'app.js', 'manifest.json',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -4,17 +4,9 @@
 
 /* ---------------- tiện ích ---------------- */
 const $ = (s, r = document) => r.querySelector(s);
-const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c =>
-  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
-  .replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase().trim();
-const fmt = t => { if (!isFinite(t) || t < 0) t = 0; t = Math.floor(t);
-  return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const byTitle = (a, b) => norm(a.title).localeCompare(norm(b.title));
-function shuffleArr(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
 
 /* ---------------- icon ---------------- */
 const IC = {
@@ -72,131 +64,19 @@ const dbAll = s => rq(store(s).getAll());
 const dbGet = (s, k) => rq(store(s).get(k));
 const dbPut = (s, v, k) => rq(k === undefined ? store(s, 'readwrite').put(v) : store(s, 'readwrite').put(v, k));
 const dbDel = (s, k) => rq(store(s, 'readwrite').delete(k));
-function dbCursorAll(s, fn) {
-  return new Promise(res => {
-    const r = store(s).openCursor();
-    r.onsuccess = () => { const c = r.result; if (c) { fn(c.key, c.value); c.continue(); } else res(); };
-    r.onerror = () => res();
-  });
-}
+const dbKeys = s => rq(store(s).getAllKeys());
 
-/* ---------------- đọc thông tin bài hát (ID3 / MP4) ---------------- */
-const bstr = (u8, p, n) => { let s = ''; for (let i = 0; i < n && p + i < u8.length; i++) s += String.fromCharCode(u8[p + i]); return s; };
-const u32 = (u8, p) => ((u8[p] << 24) >>> 0) + (u8[p + 1] << 16) + (u8[p + 2] << 8) + u8[p + 3];
-const syncsafe = (u8, p) => (u8[p] & 127) * 2097152 + (u8[p + 1] & 127) * 16384 + (u8[p + 2] & 127) * 128 + (u8[p + 3] & 127);
-
-function decodeStr(bytes, enc) {
-  let label = 'utf-8';
-  if (enc === 0) label = 'windows-1252';
-  else if (enc === 1) label = (bytes[0] === 0xFE && bytes[1] === 0xFF) ? 'utf-16be' : 'utf-16le';
-  else if (enc === 2) label = 'utf-16be';
-  let s = '';
-  try { s = new TextDecoder(label).decode(bytes); } catch (e) { s = bstr(bytes, 0, bytes.length); }
-  return s.replace(/^﻿/, '').split('\0')[0].trim();
-}
-
-function parseAPIC(d, v22) {
-  const enc = d[0]; let p = 1, mime;
-  if (v22) { mime = bstr(d, 1, 3).toLowerCase() === 'png' ? 'image/png' : 'image/jpeg'; p = 4; }
-  else { const e = d.indexOf(0, p); mime = bstr(d, p, e - p).toLowerCase(); p = e + 1; }
-  if (!mime.includes('/')) mime = mime.includes('png') ? 'image/png' : 'image/jpeg';
-  p++; // loại ảnh
-  if (enc === 1 || enc === 2) { while (p + 1 < d.length && !(d[p] === 0 && d[p + 1] === 0)) p += 2; p += 2; }
-  else { while (p < d.length && d[p] !== 0) p++; p++; }
-  if (p >= d.length) return null;
-  return new Blob([d.slice(p)], { type: mime });
-}
-
-function parseID3(u8) {
-  const ver = u8[3], flags = u8[5], size = syncsafe(u8, 6);
-  const end = Math.min(10 + size, u8.length), out = { tagEnd: 10 + size + (flags & 0x10 ? 10 : 0) };
-  let p = 10;
-  if (flags & 0x40) p += ver === 4 ? syncsafe(u8, 10) : u32(u8, 10) + 4;
-  while (p + 10 < end) {
-    let id, fs, hl;
-    if (ver === 2) { id = bstr(u8, p, 3); fs = (u8[p + 3] << 16) | (u8[p + 4] << 8) | u8[p + 5]; hl = 6; }
-    else { id = bstr(u8, p, 4); fs = ver === 4 ? syncsafe(u8, p + 4) : u32(u8, p + 4); hl = 10; }
-    if (!/^[A-Z0-9]{3,4}$/.test(id) || fs <= 0 || p + hl + fs > u8.length) break;
-    const d = u8.subarray(p + hl, p + hl + fs);
-    switch (id) {
-      case 'TIT2': case 'TT2': out.title = decodeStr(d.subarray(1), d[0]); break;
-      case 'TPE1': case 'TP1': out.artist = decodeStr(d.subarray(1), d[0]); break;
-      case 'TPE2': case 'TP2': out.albumArtist = decodeStr(d.subarray(1), d[0]); break;
-      case 'TALB': case 'TAL': out.album = decodeStr(d.subarray(1), d[0]); break;
-      case 'TRCK': case 'TRK': out.track = parseInt(decodeStr(d.subarray(1), d[0]), 10) || 0; break;
-      case 'APIC': case 'PIC': if (!out.art) { try { out.art = parseAPIC(d, id === 'PIC'); } catch (e) {} } break;
-    }
-    p += hl + fs;
-  }
-  return out;
-}
-
-function mp3Duration(u8, start) {
-  let p = start; const lim = Math.min(u8.length - 4, start + 100000);
-  while (p < lim && !(u8[p] === 0xFF && (u8[p + 1] & 0xE0) === 0xE0)) p++;
-  if (p >= lim) return 0;
-  const b1 = u8[p + 1], b2 = u8[p + 2], b3 = u8[p + 3];
-  const ver = (b1 >> 3) & 3, layer = (b1 >> 1) & 3, bri = b2 >> 4, sri = (b2 >> 2) & 3, ch = b3 >> 6;
-  if (ver === 1 || layer === 0 || bri === 0 || bri === 15 || sri === 3) return 0;
-  const v1 = ver === 3;
-  const sr = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] }[ver][sri];
-  const br = (v1 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
-                 : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])[bri] * 1000;
-  const spf = layer === 3 ? 384 : (layer === 2 || v1) ? 1152 : 576;
-  const x = p + 4 + (v1 ? (ch === 3 ? 17 : 32) : (ch === 3 ? 9 : 17));
-  const tag = bstr(u8, x, 4);
-  if ((tag === 'Xing' || tag === 'Info') && (u32(u8, x + 4) & 1)) return u32(u8, x + 8) * spf / sr;
-  if (bstr(u8, p + 36, 4) === 'VBRI') return u32(u8, p + 50) * spf / sr;
-  return br ? (u8.length - p) * 8 / br : 0;
-}
-
-function parseMP4(u8) {
-  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), out = {};
-  const keys = { '©nam': 'title', '©ART': 'artist', aART: 'albumArtist', '©alb': 'album' };
-  (function walk(s, e, inIlst) {
-    let p = s;
-    while (p + 8 <= e) {
-      let size = dv.getUint32(p), hl = 8; const type = bstr(u8, p + 4, 4);
-      if (size === 1) { size = dv.getUint32(p + 8) * 4294967296 + dv.getUint32(p + 12); hl = 16; }
-      else if (size === 0) size = e - p;
-      if (size < hl) break;
-      const cs = p + hl, ce = Math.min(p + size, e);
-      if (type === 'moov' || type === 'udta' || type === 'ilst') walk(cs, ce, type === 'ilst');
-      else if (type === 'meta') walk(bstr(u8, cs + 4, 4) === 'hdlr' ? cs : cs + 4, ce);
-      else if (type === 'mvhd') {
-        const v = u8[cs];
-        const ts = v === 1 ? dv.getUint32(cs + 20) : dv.getUint32(cs + 12);
-        const du = v === 1 ? dv.getUint32(cs + 24) * 4294967296 + dv.getUint32(cs + 28) : dv.getUint32(cs + 16);
-        if (ts) out.duration = du / ts;
-      } else if (inIlst && bstr(u8, cs + 4, 4) === 'data') {
-        const ds = dv.getUint32(cs), kind = dv.getUint32(cs + 8) & 0xFFFFFF;
-        const payload = u8.subarray(cs + 16, Math.min(cs + ds, ce));
-        if (keys[type]) out[keys[type]] = new TextDecoder('utf-8').decode(payload).trim();
-        else if (type === 'covr' && !out.art) out.art = new Blob([payload.slice()], { type: kind === 14 ? 'image/png' : 'image/jpeg' });
-        else if (type === 'trkn' && payload.length >= 4) out.track = (payload[2] << 8) | payload[3];
-      }
-      p += size;
-    }
-  })(0, u8.length, false);
-  return out;
-}
-
-function parseTags(buf, filename) {
-  const u8 = new Uint8Array(buf);
-  let t = {};
+/* Lưu file nhạc vào IndexedDB mà không chép cả file vào RAM: trình duyệt tự ghi
+   dữ liệu của File xuống đĩa. Đọc lại để chắc chắn đã lưu đủ; nếu không được
+   (một số bản iOS cũ lỗi khi lưu File) thì quay về cách cũ: chép vào bộ nhớ rồi lưu. */
+async function storeAudio(id, f) {
+  const type = f.type || guessType(f.name);
   try {
-    if (bstr(u8, 0, 3) === 'ID3') { t = parseID3(u8); t.duration = mp3Duration(u8, t.tagEnd); }
-    else if (bstr(u8, 4, 4) === 'ftyp') t = parseMP4(u8);
-    else if (u8[0] === 0xFF && (u8[1] & 0xE0) === 0xE0) t.duration = mp3Duration(u8, 0);
-  } catch (e) { console.warn('tag', e); }
-  const base = filename.replace(/\.[^.]+$/, '').replace(/_/g, ' ').trim();
-  if (!t.title) {
-    const m = base.match(/^(.+?)\s+-\s+(.+)$/);
-    if (m && !t.artist) { t.artist = m[1].replace(/^\d+[.\s-]+/, ''); t.title = m[2]; }
-    else t.title = base.replace(/^\d+[.\s-]+/, '') || base;
-  }
-  t.artist = t.artist || t.albumArtist || 'Nghệ sĩ không rõ';
-  return t;
+    await dbPut('blobs', f.slice(0, f.size, type), id);
+    const back = await dbGet('blobs', id);
+    if (back && back.size === f.size) return;
+  } catch (e) { console.warn('storeAudio', e); }
+  await dbPut('blobs', new Blob([await f.arrayBuffer()], { type }), id);
 }
 
 function mediaDuration(blob) {
@@ -211,14 +91,10 @@ function mediaDuration(blob) {
     a.src = url;
   });
 }
-function guessType(n) {
-  const e = (n.split('.').pop() || '').toLowerCase();
-  return { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac', aif: 'audio/aiff', aiff: 'audio/aiff', ogg: 'audio/ogg', opus: 'audio/ogg' }[e] || 'audio/mpeg';
-}
 
 /* ---------------- trạng thái ---------------- */
 const S = {
-  tracks: [], byId: new Map(), playlists: [], art: new Map(),
+  tracks: [], byId: new Map(), playlists: [], art: new Map(), artIds: new Set(),
   queue: [], orig: null, qi: -1, shuffle: false, repeat: 'off', from: '',
   tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '',
   lists: [], needsLoad: false, pendingPos: 0, sleepTimer: null, sleepAt: 0, sleepEnd: false,
@@ -238,6 +114,7 @@ function openOverlay(html, center, onClose) {
   overlay.className = center ? 'center' : '';
   overlay.innerHTML = html;
   overlayClose = onClose || null;
+  hydrateArt(overlay);
 }
 function closeOverlay() {
   overlay.className = 'hidden'; overlay.innerHTML = '';
@@ -284,12 +161,61 @@ function confirmBox(title, msg, okLabel) {
 const GRADS = [['#ff7a59', '#e8456b'], ['#6a5cff', '#2ec5ff'], ['#16a085', '#3ad29f'], ['#f7b733', '#fc4a1a'],
   ['#8e44ad', '#e84393'], ['#2c3e50', '#4ca1af'], ['#c0392b', '#8e44ad'], ['#11998e', '#38ef7d']];
 function grad(seed) { const g = GRADS[hash(seed) % GRADS.length]; return `background:linear-gradient(135deg,${g[0]},${g[1]})`; }
-function coverHTML(t, size = '', icon = 'note', seed) {
-  const url = t && S.art.get(t.id);
-  if (url) return `<div class="cover ${size}"><img src="${url}" alt="" loading="lazy"></div>`;
-  return `<div class="cover ${size}" style="${grad(seed || (t ? t.album || t.title : 'x'))}">${ic(icon)}</div>`;
+/* Ảnh bìa được nạp "lười": lúc mở app chỉ đọc danh sách bài nào có ảnh (S.artIds).
+   Ảnh chỉ được đọc từ IndexedDB khi ô bìa sắp hiện trên màn hình, và chỉ giữ tối đa
+   ART_MAX ảnh trong bộ nhớ (bỏ ảnh dùng lâu nhất trước). */
+const ART_MAX = 200;
+const artPending = new Map();
+function artUrlCached(id) {
+  const u = S.art.get(id);
+  if (u) { S.art.delete(id); S.art.set(id, u); } // đánh dấu vừa dùng
+  return u;
 }
-function firstWithArt(ids) { for (const id of ids) if (S.art.has(id)) return S.byId.get(id); return S.byId.get(ids[0]); }
+function trimArt() {
+  const keep = new Set([...document.querySelectorAll('.cover img')].map(i => i.getAttribute('src')));
+  const c = cur(); if (c && S.art.has(c.id)) keep.add(S.art.get(c.id));
+  for (const [id, u] of [...S.art]) {
+    if (S.art.size <= ART_MAX) break;
+    if (keep.has(u)) continue; // đang hiển thị, giữ lại
+    URL.revokeObjectURL(u); S.art.delete(id);
+  }
+}
+function artUrl(id) {
+  if (!S.artIds.has(id)) return Promise.resolve(null);
+  const u = artUrlCached(id); if (u) return Promise.resolve(u);
+  if (artPending.has(id)) return artPending.get(id);
+  const p = dbGet('art', id).then(b => {
+    artPending.delete(id);
+    if (!b) { S.artIds.delete(id); return null; }
+    if (S.art.has(id)) return S.art.get(id);
+    const url = URL.createObjectURL(b); S.art.set(id, url); trimArt(); return url;
+  }).catch(() => { artPending.delete(id); return null; });
+  artPending.set(id, p); return p;
+}
+function fillArt(el) {
+  const id = el.dataset.art;
+  artUrl(id).then(u => {
+    if (!u || !el.isConnected || el.dataset.art !== id) return;
+    el.removeAttribute('style'); el.removeAttribute('data-art');
+    el.innerHTML = `<img src="${u}" alt="">`;
+  });
+}
+const artIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting || !e.target.isConnected) { artIO.unobserve(e.target); if (e.isIntersecting) fillArt(e.target); }
+}), { rootMargin: '400px' }) : null;
+function hydrateArt(root) {
+  root.querySelectorAll('[data-art]').forEach(el => artIO ? artIO.observe(el) : fillArt(el));
+}
+function coverHTML(t, size = '', icon = 'note', seed) {
+  const g = grad(seed || (t ? t.album || t.title : 'x'));
+  if (t && S.artIds.has(t.id)) {
+    const url = artUrlCached(t.id);
+    if (url) return `<div class="cover ${size}"><img src="${url}" alt=""></div>`;
+    return `<div class="cover ${size}" style="${g}" data-art="${esc(t.id)}">${ic(icon)}</div>`;
+  }
+  return `<div class="cover ${size}" style="${g}">${ic(icon)}</div>`;
+}
+function firstWithArt(ids) { for (const id of ids) if (S.artIds.has(id)) return S.byId.get(id); return S.byId.get(ids[0]); }
 function groupCover(ids, size, icon, seed) { return coverHTML(firstWithArt(ids), size, icon, seed); }
 
 /* ---------------- thư viện ---------------- */
@@ -304,25 +230,30 @@ async function importFiles(files) {
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     toast(`Đang thêm ${i + 1}/${files.length}…`, 60000);
+    let id = null;
     try {
       if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|wav|flac|aiff?|ogg|opus)$/i.test(f.name)) { skipped++; continue; }
-      const buf = await f.arrayBuffer();
-      const tag = parseTags(buf, f.name);
+      const tag = await readTags(f); // chỉ đọc phần đầu file, không nạp cả file vào RAM
       const key = norm(tag.title) + '|' + norm(tag.artist) + '|' + f.size;
       if (known.has(key)) { skipped++; continue; }
-      const blob = new Blob([buf], { type: f.type || guessType(f.name) });
       let duration = tag.duration || 0;
       if (!duration) {
-        duration = await mediaDuration(blob);
+        duration = await mediaDuration(f.slice(0, f.size, f.type || guessType(f.name)));
         if (duration < 0) { failed++; continue; } // iPhone không phát được định dạng này
       }
-      const t = { id: uid(), title: tag.title, artist: tag.artist, album: tag.album || '', track: tag.track || 0,
+      id = uid();
+      const t = { id, title: tag.title, artist: tag.artist, album: tag.album || '', track: tag.track || 0,
         duration, size: f.size, addedAt: Date.now(), playCount: 0, lastPlayed: 0, liked: false };
-      await dbPut('blobs', blob, t.id);
-      if (tag.art) { await dbPut('art', tag.art, t.id); S.art.set(t.id, URL.createObjectURL(tag.art)); }
+      await storeAudio(id, f);
+      if (tag.art) { await dbPut('art', tag.art, id); S.artIds.add(id); }
       await saveTrack(t);
       addTrackToState(t); known.add(key); added++;
-    } catch (e) { console.error(e); failed++; }
+    } catch (e) {
+      console.error(e); failed++;
+      if (id && !S.byId.has(id)) { // dọn phần đã lưu dở
+        S.artIds.delete(id); dbDel('blobs', id).catch(() => {}); dbDel('art', id).catch(() => {});
+      }
+    }
   }
   let msg = `Đã thêm ${added} bài`;
   if (skipped) msg += `, bỏ qua ${skipped} (trùng hoặc không phải nhạc)`;
@@ -337,6 +268,7 @@ async function deleteTrack(id) {
   if (!await confirmBox('Xóa bài hát?', `“${t.title}” sẽ bị xóa khỏi app. File gốc trong app Tệp vẫn còn.`, 'Xóa')) return;
   await dbDel('tracks', id); await dbDel('blobs', id); await dbDel('art', id);
   S.tracks = S.tracks.filter(x => x.id !== id); S.byId.delete(id);
+  S.artIds.delete(id);
   if (S.art.has(id)) { URL.revokeObjectURL(S.art.get(id)); S.art.delete(id); }
   for (const p of S.playlists) if (p.trackIds.includes(id)) { p.trackIds = p.trackIds.filter(x => x !== id); await dbPut('playlists', p); }
   const wasCur = S.queue[S.qi] === id;
@@ -534,6 +466,7 @@ audio.addEventListener('ended', () => {
 });
 let lastSave = 0;
 audio.addEventListener('timeupdate', () => {
+  checkSleep();
   updateProgress();
   if (Date.now() - lastSave > 5000) { lastSave = Date.now(); saveState(); }
 });
@@ -553,10 +486,11 @@ audio.addEventListener('error', async () => {
   toast('Không phát được bài này, chuyển bài tiếp'); setTimeout(() => next(true), 800);
 });
 
-function updateMediaSession() {
+async function updateMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const t = cur(); if (!t) return;
-  const art = S.art.get(t.id);
+  const art = await artUrl(t.id);
+  if (cur() !== t) return; // đã chuyển sang bài khác trong lúc chờ
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title, artist: t.artist, album: t.album || '',
@@ -605,6 +539,7 @@ function updatePlayerUI() {
   $('#miniPlay').innerHTML = ic(playing ? 'pause' : 'play');
   $('#miniLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#miniLike').classList.toggle('on', !!t.liked);
   $('#plArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="plArt" class="cover');
+  ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
   $('#plTitle').textContent = t.title; $('#plArtist').textContent = t.artist;
   $('#plFrom').textContent = S.from || t.album || 'Thư viện';
   $('#plLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#plLike').classList.toggle('on', !!t.liked);
@@ -670,7 +605,7 @@ function timerMenu() {
     clearTimeout(S.sleepTimer); S.sleepEnd = false; S.sleepAt = 0;
     if (min === 'end') { S.sleepEnd = true; toast('Sẽ dừng khi hết bài này'); }
     else if (min) { S.sleepAt = Date.now() + min * 60000;
-      S.sleepTimer = setTimeout(() => { audio.pause(); S.sleepAt = 0; updateTimerTxt(); }, min * 60000);
+      S.sleepTimer = setTimeout(checkSleep, min * 60000);
       toast(`Sẽ dừng phát sau ${min} phút`); }
     else toast('Đã tắt hẹn giờ');
     updateTimerTxt();
@@ -679,7 +614,16 @@ function timerMenu() {
     .concat([{ label: 'Khi hết bài này', fn: () => setT('end') }, { label: 'Tắt hẹn giờ', fn: () => setT(0) }]),
     '<div class="title">Hẹn giờ tắt nhạc</div>');
 }
+/* Khi app chạy nền, iOS có thể trì hoãn setTimeout. Vì vậy ngoài bộ đếm giờ, ta còn
+   so với giờ hẹn (S.sleepAt) mỗi khi nhạc đang chạy (timeupdate) và khi mở lại app. */
+function checkSleep() {
+  if (!S.sleepAt || Date.now() < S.sleepAt) return;
+  S.sleepAt = 0; clearTimeout(S.sleepTimer);
+  if (!audio.paused) { audio.pause(); toast('Đã dừng theo hẹn giờ'); }
+  updateTimerTxt();
+}
 function updateTimerTxt() {
+  checkSleep();
   const el = $('#timerTxt');
   if (S.sleepEnd) el.textContent = 'Dừng khi hết bài';
   else if (S.sleepAt > Date.now()) el.textContent = 'Dừng sau ' + Math.ceil((S.sleepAt - Date.now()) / 60000) + ' phút';
@@ -706,7 +650,7 @@ function restoreState() {
     if (S.qi >= 0) { S.needsLoad = true; S.pendingPos = st.pos || 0; }
   } catch (e) {}
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveState(); else updateTimerTxt(); });
 window.addEventListener('pagehide', saveState);
 
 /* ---------------- điều hướng ---------------- */
@@ -888,11 +832,12 @@ function render() {
   const r = route();
   const view = $('#view');
   if (S.tab === 'search' && !S.stack.length && $('#q') && document.activeElement === $('#q')) {
-    $('#sres').innerHTML = searchResults(); return; // giữ bàn phím khi đang gõ
+    $('#sres').innerHTML = searchResults(); hydrateArt($('#sres')); return; // giữ bàn phím khi đang gõ
   }
   view.innerHTML = S.stack.length ? vDetail(r) : vMain();
+  hydrateArt(view);
   const q = $('#q');
-  if (q) q.addEventListener('input', () => { S.q = q.value; S.lists = []; $('#sres').innerHTML = searchResults(); });
+  if (q) q.addEventListener('input', () => { S.q = q.value; S.lists = []; $('#sres').innerHTML = searchResults(); hydrateArt($('#sres')); });
 }
 
 /* ---------------- xử lý chạm trong nội dung ---------------- */
@@ -958,7 +903,7 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
     const [tracks, pls] = await Promise.all([dbAll('tracks'), dbAll('playlists')]);
     tracks.forEach(addTrackToState);
     S.playlists = pls.sort((a, b) => a.createdAt - b.createdAt);
-    await dbCursorAll('art', (k, v) => S.art.set(k, URL.createObjectURL(v)));
+    S.artIds = new Set(await dbKeys('art')); // chỉ đọc khóa, chưa nạp ảnh
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
