@@ -74,6 +74,18 @@ end $$;
 alter table public.tracks add column if not exists liked boolean not null default false;
 alter table public.tracks add column if not exists liked_at timestamptz;
 
+-- Thể loại (từ iTunes) và đặc điểm âm thanh (tools/phan_tich.py: nhịp, độ sôi động…) do tools/tai_len.py ghi,
+-- để app tự xếp bài vào các playlist theo tâm trạng, Radio, Mix hằng ngày, Gợi ý hôm nay.
+alter table public.tracks add column if not exists genre text not null default '';
+alter table public.tracks add column if not exists features jsonb;
+do $$ begin
+  alter table public.tracks add constraint tracks_dac_diem_hop_le check (
+        char_length(genre) <= 100
+    and (features is null or (jsonb_typeof(features) = 'object' and pg_column_size(features) <= 2000))
+  );
+exception when duplicate_object then null;
+end $$;
+
 drop policy if exists "tracks: chủ sở hữu đọc" on public.tracks;
 drop policy if exists "tracks: chủ sở hữu thêm" on public.tracks;
 drop policy if exists "tracks: chủ sở hữu sửa" on public.tracks;

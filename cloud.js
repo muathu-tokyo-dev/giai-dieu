@@ -12,7 +12,7 @@ const Cloud = (() => {
   let cfg = null, session = null, refreshing = null;
   // Tính năng cần bản supabase/setup.sql mới (cột liked, bảng playlists). Chưa chạy lại file đó thì app vẫn chạy,
   // chỉ tạm không đồng bộ bài đã thích / playlist (và nhắc bạn chạy lại).
-  const features = { likes: true, playlists: true };
+  const features = { likes: true, playlists: true, mood: true };   // mood: cột genre, features (playlist theo tâm trạng)
   const missingColumn = e => e.code === '42703' || e.code === 'PGRST204' || /column .*(does not exist|could not find)/i.test(e.message);
   const missingTable = e => e.code === 'PGRST205' || e.code === '42P01' || e.status === 404;
 
@@ -140,16 +140,21 @@ const Cloud = (() => {
   }
 
   async function listTracks() {
-    const rows = [], page = 1000;
-    let cols = COLS + ',liked,liked_at';                              // thử lại mỗi lần: có thể bạn vừa chạy lại setup.sql
-    features.likes = true;
+    let rows = [];
+    const page = 1000;
+    // Thử lại mỗi lần (có thể bạn vừa chạy lại setup.sql): đủ cột mới → thiếu cột genre/features → thiếu cả cột liked.
+    const tries = [[true, true], [true, false], [false, false]];
+    let k = 0;
     for (;;) {
+      const [likes, mood] = tries[k];
+      const cols = COLS + (likes ? ',liked,liked_at' : '') + (mood ? ',genre,features' : '');
       let batch;
       try { batch = await call('GET', `/rest/v1/tracks?select=${cols}&order=created_at&limit=${page}&offset=${rows.length}`); }
       catch (e) {
-        if (cols === COLS || !missingColumn(e)) throw e;
-        features.likes = false; cols = COLS; continue;                 // chưa có cột liked: đọc như bản cũ
+        if (k === tries.length - 1 || !missingColumn(e)) throw e;
+        k++; rows = []; continue;                                      // chưa có cột mới: đọc như bản cũ
       }
+      features.likes = likes; features.mood = mood;
       rows.push(...batch);
       if (batch.length < page) return rows;
     }

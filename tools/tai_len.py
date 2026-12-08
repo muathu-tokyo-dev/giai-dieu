@@ -11,6 +11,9 @@ Với mỗi file nhạc, script đọc tên bài / nghệ sĩ / album / thời l
     giữ nguyên mã bài, xóa bản cũ (không ghi đè, để CDN của Supabase không trả về bản cũ);
   - bài có trên Supabase nhưng không có trong thư mục: chỉ báo lại (bạn có thể xóa nhạc trên máy sau khi tải lên);
     thêm --prune để xóa luôn trên Supabase (script sẽ hỏi lại trước khi xóa).
+  - phân tích âm thanh (tools/phan_tich.py: nhịp, độ sôi động, độ sáng…) và thể loại (gan_anh_bia.py ghi vào file):
+    lưu vào cột features / genre để app tự xếp bài vào các playlist theo tâm trạng, Radio, Mix hằng ngày.
+    Bài đã tải lên từ trước mà chưa phân tích thì được phân tích bù (không tải lại file nhạc).
   - ảnh nghệ sĩ: với mỗi nghệ sĩ trong thư viện, tìm ảnh đại diện trên Deezer (chỉ gửi đi TÊN nghệ sĩ) và tải lên
     <mã tài khoản>/artists/… để app làm ảnh cho playlist của nghệ sĩ. Tắt bằng TRA_CUU=khong trong .env.
     Muốn tự chọn ảnh: đặt ảnh đặt tên đúng bằng tên nghệ sĩ vào thư mục nhạc, ví dụ "music\Kirara Magic.jpg";
@@ -43,6 +46,7 @@ from gan_anh_bia import is_fragmented, parse_name  # noqa: E402  (cùng cách đ
 import cau_hinh  # noqa: E402
 from cau_hinh import ENV_FILE, library_dir, load_env, lookup_enabled  # noqa: E402,F401  (load_env: kiem_tra_supabase.py dùng)
 import tra_cuu  # noqa: E402
+import phan_tich  # noqa: E402
 
 HERE = Path(__file__).resolve().parent.parent           # thư mục giai-dieu
 CONFIG = HERE / 'supabase' / 'config.json'
@@ -113,11 +117,20 @@ class Supabase:
             self._set_session(s)
 
     # ---- bảng tracks ----
+    has_mood = True      # False: Supabase chưa chạy lại setup.sql mới (chưa có cột genre / features)
+
     def list_tracks(self):
         rows, page = [], 1000
+        cols = 'id,source_name,sha256,size,artist,audio_path,cover_path'
         while True:
-            q = f'/rest/v1/tracks?select=id,source_name,sha256,size,artist,audio_path,cover_path&order=created_at&limit={page}&offset={len(rows)}'
-            batch = self._req('GET', q)
+            q = f'/rest/v1/tracks?select={cols}{",genre,features" if self.has_mood else ""}&order=created_at&limit={page}&offset={len(rows)}'
+            try:
+                batch = self._req('GET', q)
+            except ApiError as e:
+                if self.has_mood and (e.code in ('42703', 'PGRST204') or 'genre' in e.message or 'features' in e.message):
+                    self.has_mood, rows = False, []     # chưa có cột mới: đọc như bản cũ, không phân tích
+                    continue
+                raise
             rows += batch
             if len(batch) < page:
                 return rows
@@ -283,7 +296,7 @@ def sha256(path):
 def read_track(path):
     """Đọc thông tin bài hát trong file. Trả về dict (title, artist, album, track_no, duration) và ảnh bìa (bytes | None)."""
     ext = path.suffix.lower()
-    info = {'title': '', 'artist': '', 'album': '', 'track_no': 0, 'duration': 0.0}
+    info = {'title': '', 'artist': '', 'album': '', 'track_no': 0, 'duration': 0.0, 'genre': ''}
     art = None
     first = lambda v: str(v[0]).strip() if v else ''
     if ext == '.mp3':
@@ -295,6 +308,7 @@ def read_track(path):
         info['title'] = first(t.get('TIT2'))
         info['artist'] = first(t.get('TPE1')) or first(t.get('TPE2'))
         info['album'] = first(t.get('TALB'))
+        info['genre'] = first(t.get('TCON'))[:100]
         trck = first(t.get('TRCK')).split('/')[0]
         info['track_no'] = int(trck) if trck.isdigit() else 0
         apics = t.getall('APIC') if hasattr(t, 'getall') else []
@@ -307,6 +321,7 @@ def read_track(path):
         info['title'] = first(t.get('\xa9nam'))
         info['artist'] = first(t.get('\xa9ART')) or first(t.get('aART'))
         info['album'] = first(t.get('\xa9alb'))
+        info['genre'] = first(t.get('\xa9gen'))[:100]
         trkn = t.get('trkn')
         info['track_no'] = int(trkn[0][0]) if trkn and trkn[0] and trkn[0][0] else 0
         art = bytes(t['covr'][0]) if t.get('covr') else None
@@ -394,6 +409,23 @@ def main(argv=None, lookup=None):
     local = sorted(p for p in folder.rglob('*') if p.is_file() and p.suffix.lower() in MIME)
 
     added, updated, same, dup, too_big, no_cover, errors, dash = [], [], [], [], [], [], [], []
+    analyzed, analyze_errors = [], []
+    can_analyze = sb.has_mood and phan_tich.available()
+
+    def features_of(path):
+        """Đặc điểm âm thanh của bài. Không phân tích được (bài im lặng, quá ngắn, định dạng lạ): ghi nhớ
+        {'v': phiên bản} để lần sau không thử lại, chỉ báo lỗi, vẫn tải nhạc bình thường. None: không phân tích."""
+        if not can_analyze:
+            return None
+        try:
+            f = phan_tich.analyze(path)
+        except Exception as e:
+            analyze_errors.append((src, f'{type(e).__name__}: {e}'))
+            f = None
+        if f:
+            analyzed.append(src)
+        return f or {'v': phan_tich.VERSION}
+
     sent = 0
     seen = set()
     for i, path in enumerate(local, 1):
@@ -405,7 +437,19 @@ def main(argv=None, lookup=None):
             digest = sha256(path)
             ext = path.suffix.lower()
             if old and old['sha256'] == digest and old['audio_path'] == object_paths(sb.uid, old['id'], ext, digest, False)[0]:
-                same.append(src); continue
+                same.append(src)
+                # Bài đã có: phân tích bù nếu chưa phân tích (hoặc phân tích bằng bản cũ), cập nhật thể loại nếu đổi.
+                if sb.has_mood:
+                    f, genre = old.get('features'), read_track(path)[0]['genre']
+                    fresh = isinstance(f, dict) and f.get('v') == phan_tich.VERSION
+                    if (not fresh and can_analyze) or (old.get('genre') or '') != genre:
+                        if not fresh:
+                            print(f'[{i}/{len(local)}] Phân tích: {src}', flush=True)
+                        feats = f if fresh else features_of(path)
+                        patch = {'genre': genre, **({'features': feats} if feats else {})}
+                        if not args.dry_run:
+                            sb.update_track(old['id'], patch)
+                continue
             if not old and digest in by_sha:
                 dup.append((src, by_sha[digest]['source_name'])); continue
             if path.suffix.lower() == '.m4a' and is_fragmented(path):
@@ -431,6 +475,12 @@ def main(argv=None, lookup=None):
             # Gửi kèm mã bài (id) để dòng trong bảng khớp với đường dẫn file trên kho.
             row = {**info, 'id': tid, 'size': size, 'mime': MIME[ext], 'audio_path': audio_path,
                    'cover_path': cover_path, 'source_name': src, 'sha256': digest}
+            if sb.has_mood:
+                feats = features_of(path)
+                if feats:
+                    row['features'] = feats
+            else:
+                row.pop('genre')
             # Tải file trước, ghi vào bảng sau: app không bao giờ thấy một bài chưa có file.
             sb.upload(audio_path, path.read_bytes(), MIME[ext]); sent += size
             if cover:
@@ -506,6 +556,15 @@ def main(argv=None, lookup=None):
         if items:
             lines.extend(['', f'{title} ({len(items)}):'] + [f'  - {fmt(x)}' for x in items])
 
+    if analyzed:
+        lines.extend(['', f'Đã phân tích âm thanh {len(analyzed)} bài' + (' (chạy thử: chưa lưu)' if args.dry_run else '') +
+                      ' cho playlist theo tâm trạng, Radio, Mix hằng ngày trong app.'])
+    if not sb.has_mood:
+        lines.extend(['', '⚠ Supabase chưa có cột genre / features: chạy lại TOÀN BỘ supabase/setup.sql trong SQL Editor '
+                      'rồi chạy lại file này để app tự xếp bài theo tâm trạng.'])
+    elif not phan_tich.available():
+        lines.extend(['', '⚠ Chưa phân tích âm thanh vì thiếu thư viện numpy. Cài bằng:  py -m pip install numpy av'])
+    section('Không phân tích được (vẫn tải nhạc bình thường)', analyze_errors, lambda x: f'{x[0]}: {x[1]}')
     section('Bài không có ảnh bìa', no_cover)
     section('Trùng nội dung với bài đã có (bỏ qua)', dup, lambda x: f'{x[0]}  = {x[1]}')
     section('M4A dạng DASH, iPhone không phát được (bỏ qua). Chạy them_nhac.bat hoặc py tools/gan_anh_bia.py '

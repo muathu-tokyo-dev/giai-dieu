@@ -288,3 +288,146 @@ function uiColor(rgb, light = 0.34) {
   [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
   return '#' + [r, g, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
 }
+
+/* ---------------- playlist tự động: theo tâm trạng, Radio, Mix hằng ngày ----------------
+   Mỗi bài từ máy tính có đặc điểm âm thanh do tools/phan_tich.py đo (bpm, beat, db, flux, bright, dyn) và thể loại
+   (iTunes). App đổi các số thô thành thang 0–1, vừa so với các bài khác trong thư viện của bạn (bài nào sôi động
+   HƠN), vừa theo mốc cố định (để thư viện nhỏ hoặc toàn một kiểu nhạc vẫn hợp lý). */
+const FEAT_KEYS = ['bpm', 'beat', 'db', 'flux', 'bright', 'dyn'];
+// Chỉ nhận số hợp lệ trong khoảng hợp lý (dữ liệu từ Supabase); thiếu / lạ thì coi như chưa phân tích.
+function cleanFeatures(f) {
+  if (!f || typeof f !== 'object') return null;
+  const lim = { bpm: [30, 300], beat: [0, 1], db: [-80, 6], flux: [0, 5000], bright: [0, 6000], dyn: [0, 100] }, out = {};
+  for (const k of FEAT_KEYS) {
+    const v = f[k];
+    if (typeof v !== 'number' || !isFinite(v) || v < lim[k][0] || v > lim[k][1]) return null;
+    out[k] = v;
+  }
+  return out;
+}
+const clamp01 = x => Math.max(0, Math.min(1, x));
+// Mốc cố định: [giá trị ứng với 0, giá trị ứng với 1]
+const FEAT_ABS = { beat: [0.15, 0.75], db: [-20, -5], flux: [110, 190], bright: [800, 1800], dyn: [4, 18] };
+/* tracks: [{id, feat, genre}] → Map id -> {E (sôi động), B (nhịp rõ), Br (sáng), D (cao trào), bpm, genre}.
+   Bài chưa phân tích không có trong kết quả. */
+function moodVectors(tracks) {
+  const list = tracks.filter(t => t.feat);
+  const rank = {};
+  if (list.length >= 12) for (const k of Object.keys(FEAT_ABS)) {
+    const vals = list.map(t => t.feat[k]).sort((a, b) => a - b);
+    rank[k] = v => { let lo = 0, hi = vals.length; while (lo < hi) { const m = (lo + hi) >> 1; if (vals[m] < v) lo = m + 1; else hi = m; }
+      let e = lo; while (e < vals.length && vals[e] === v) e++; return ((lo + e - 1) / 2) / (vals.length - 1); };
+  }
+  const val = (t, k) => { const [a, b] = FEAT_ABS[k], abs = clamp01((t.feat[k] - a) / (b - a));
+    return rank[k] ? 0.5 * rank[k](t.feat[k]) + 0.5 * abs : abs; };
+  const out = new Map();
+  for (const t of list) out.set(t.id, {
+    E: (val(t, 'db') + val(t, 'flux')) / 2, B: val(t, 'beat'), Br: val(t, 'bright'), D: val(t, 'dyn'),
+    bpm: t.feat.bpm, genre: norm(t.genre || ''),
+  });
+  return out;
+}
+const hasGenre = (v, list) => v.genre && list.some(g => v.genre.includes(g)) ? 1 : 0;
+const MOOD_GENRES = {
+  chill: ['lo-fi', 'lofi', 'chill', 'ambient', 'acoustic', 'r&b', 'soul', 'jazz', 'singer/songwriter', 'new age', 'easy listening', 'bossa'],
+  workout: ['hip-hop', 'rap', 'rock', 'metal', 'edm', 'electronic', 'dance', 'phonk', 'drum', 'dubstep', 'hardstyle'],
+  gameStrong: ['video game', 'game', 'soundtrack', 'anime'],
+  gameMed: ['electronic', 'dance', 'edm', 'dubstep', 'drum', 'house', 'trance', 'techno', 'hardstyle', 'phonk', 'metal', 'rock'],
+  focus: ['soundtrack', 'classical', 'ambient', 'instrumental', 'lo-fi', 'lofi', 'piano', 'new age', 'post-rock', 'video game'],
+  party: ['dance', 'pop', 'hip-hop', 'rap', 'edm', 'house', 'electronic', 'latin', 'k-pop', 'v-pop', 'j-pop'],
+  night: ['ballad', 'acoustic', 'r&b', 'soul', 'jazz', 'singer/songwriter', 'indie', 'lo-fi', 'lofi'],
+};
+// Nhịp chậm: 1 khi ≤ 100 BPM, 0 khi ≥ 130.
+const slowness = bpm => clamp01((130 - bpm) / 30);
+// Nhịp chạy bộ 150–180 (bài đo ra nửa nhịp, 75–95, cũng chạy được theo nhịp đôi).
+const runBpm = bpm => bpm < 100 ? bpm * 2 : bpm;
+const MOODS = [
+  { id: 'chill', name: 'Chill', desc: 'Nhẹ nhàng, thư giãn', icon: 'leaf', c: ['#2f7d6d', '#9be7c4'],
+    score: v => v.E > 0.62 ? null : (1 - v.E) * 0.45 + (1 - v.B) * 0.1 + slowness(v.bpm) * 0.15 + (1 - v.Br) * 0.1 + hasGenre(v, MOOD_GENRES.chill) * 0.2 },
+  { id: 'motivation', name: 'Động lực', desc: 'Sôi động, tiếp thêm năng lượng', icon: 'bolt', c: ['#d9480f', '#ffc078'],
+    score: v => v.E < 0.5 ? null : v.E * 0.55 + v.B * 0.25 + v.Br * 0.05 + hasGenre(v, MOOD_GENRES.workout) * 0.15 },
+  { id: 'running', name: 'Chạy bộ', desc: 'Nhịp 150–180 BPM, giữ sải chân đều', icon: 'run', c: ['#1971c2', '#74c0fc'],
+    score: v => { const b = runBpm(v.bpm); if (b < 140 || b > 192 || v.E < 0.35) return null;
+      return clamp01(1 - Math.abs(b - 166) / 30) * 0.45 + v.E * 0.3 + v.B * 0.25; } },
+  { id: 'gaming', name: 'Chơi game', desc: 'Dồn dập, kịch tính, giữ nhịp khi chiến', icon: 'game', c: ['#5f3dc4', '#e599f7'],
+    score: v => { const s = hasGenre(v, MOOD_GENRES.gameStrong); if (v.E < 0.4 && !s) return null;
+      return v.E * 0.4 + v.B * 0.15 + v.Br * 0.1 + s * 0.35 + hasGenre(v, MOOD_GENRES.gameMed) * 0.15; } },
+  { id: 'focus', name: 'Tập trung', desc: 'Đều đặn, ít xao nhãng khi học và làm việc', icon: 'target', c: ['#364fc7', '#91a7ff'],
+    score: v => v.E > 0.78 ? null : (1 - v.D) * 0.25 + (1 - Math.abs(v.E - 0.4)) * 0.25 + v.B * 0.15 + hasGenre(v, MOOD_GENRES.focus) * 0.35 },
+  { id: 'party', name: 'Tiệc tùng', desc: 'Nhịp nhảy, quẩy hết mình', icon: 'party', c: ['#c2255c', '#ffa8a8'],
+    score: v => { if (v.E < 0.5 || v.B < 0.35) return null;
+      const dance = v.bpm >= 108 && v.bpm <= 135 ? 1 : clamp01(1 - Math.min(Math.abs(v.bpm - 108), Math.abs(v.bpm - 135)) / 20);
+      return v.B * 0.35 + v.E * 0.3 + dance * 0.2 + hasGenre(v, MOOD_GENRES.party) * 0.15; } },
+  { id: 'night', name: 'Đêm khuya', desc: 'Trầm, chậm, dịu dàng', icon: 'moon', c: ['#1c2a4a', '#748ffc'],
+    score: v => v.E > 0.52 ? null : (1 - v.E) * 0.35 + (1 - v.Br) * 0.35 + slowness(v.bpm) * 0.15 + hasGenre(v, MOOD_GENRES.night) * 0.15 },
+];
+// Gợi ý theo giờ trong ngày (id tâm trạng + lời chào).
+function moodForHour(h) {
+  if (h >= 5 && h < 10) return { id: 'motivation', title: 'Buổi sáng tràn năng lượng' };
+  if (h >= 10 && h < 12) return { id: 'focus', title: 'Tập trung buổi sáng' };
+  if (h >= 12 && h < 14) return { id: 'chill', title: 'Thư giãn giờ nghỉ trưa' };
+  if (h >= 14 && h < 18) return { id: 'focus', title: 'Tập trung buổi chiều' };
+  if (h >= 18 && h < 22) return { id: 'chill', title: 'Chill buổi tối' };
+  return { id: 'night', title: 'Đêm khuya' };
+}
+
+// Số ngẫu nhiên có hạt giống (cùng hạt giống → cùng dãy số): danh sách "hằng ngày" giữ nguyên trong ngày.
+function seededRng(seed) {
+  let a = (typeof seed === 'number' ? seed : hash(String(seed))) >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+function seededShuffle(arr, rng) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+/* Danh sách theo tâm trạng: chấm điểm mọi bài đã phân tích, lấy phần điểm cao (khoảng 1/3 thư viện, 8–40 bài),
+   xáo theo ngày. Trả về [] nếu không đủ 5 bài hợp. */
+function buildMood(mood, vecs, seed) {
+  const scored = [];
+  for (const [id, v] of vecs) { const s = mood.score(v); if (s != null) scored.push([s, id]); }
+  if (scored.length < 5) return [];
+  scored.sort((a, b) => b[0] - a[0] || (a[1] < b[1] ? -1 : 1));
+  const n = Math.max(8, Math.min(40, Math.ceil(vecs.size * 0.35)));
+  return seededShuffle(scored.slice(0, n).map(x => x[1]), seededRng(seed + ':' + mood.id));
+}
+
+// Độ giống nhau về âm thanh giữa hai bài (0–1). Nhịp so theo tỉ lệ, coi nhịp đôi / nửa nhịp là gần nhau.
+function featSim(a, b) {
+  if (!a || !b) return 0.5;
+  let r = Math.abs(Math.log2(a.bpm / b.bpm)); r = Math.min(r, Math.abs(r - 1));
+  const d = [[a.E - b.E, 2], [a.B - b.B, 1], [a.Br - b.Br, 1], [a.D - b.D, 0.7], [r / 0.5, 1]];
+  let s = 0, w = 0; for (const [x, k] of d) { s += k * x * x; w += k; }
+  return clamp01(1 - Math.sqrt(s / w) * 1.6);
+}
+// Trung bình (có trọng số) của nhiều bài: "gu" của bạn.
+function centroid(items) {
+  let w = 0; const c = { E: 0, B: 0, Br: 0, D: 0, lb: 0 };
+  for (const [v, k] of items) { w += k; c.E += v.E * k; c.B += v.B * k; c.Br += v.Br * k; c.D += v.D * k; c.lb += Math.log2(v.bpm) * k; }
+  if (!w) return null;
+  return { E: c.E / w, B: c.B / w, Br: c.Br / w, D: c.D / w, bpm: 2 ** (c.lb / w), genre: '' };
+}
+/* Chia các bài thành k nhóm nghe giống nhau (k-means). points: [[id, vec]]. Trả về mảng nhóm, mỗi nhóm là mảng id,
+   nhóm đông nhất trước. Kết quả chỉ phụ thuộc rng (hạt giống cố định → cùng nhóm). */
+function clusterTracks(points, k, rng) {
+  if (points.length <= k) return points.map(p => [p[0]]);
+  const vec = v => [v.E * 1.4, v.B, v.Br, v.D * 0.8, (Math.log2(v.bpm) - 6.9) * 1.2];
+  const X = points.map(p => vec(p[1]));
+  const dist = (a, b) => a.reduce((s, x, i) => s + (x - b[i]) ** 2, 0);
+  const cents = [X[Math.floor(rng() * X.length)]];
+  while (cents.length < k) {                                // k-means++: tâm mới ở xa các tâm cũ
+    const d = X.map(x => Math.min(...cents.map(c => dist(x, c))));
+    const tot = d.reduce((a, b) => a + b, 0);
+    let r = rng() * tot, i = 0; while (i < d.length - 1 && (r -= d[i]) > 0) i++;
+    cents.push(X[i]);
+  }
+  let asg = [];
+  for (let it = 0; it < 25; it++) {
+    const na = X.map(x => { let b = 0; for (let j = 1; j < k; j++) if (dist(x, cents[j]) < dist(x, cents[b])) b = j; return b; });
+    if (na.join() === asg.join()) break;
+    asg = na;
+    for (let j = 0; j < k; j++) { const m = X.filter((_, i) => asg[i] === j); if (m.length) cents[j] = m[0].map((_, d) => m.reduce((s, x) => s + x[d], 0) / m.length); }
+  }
+  const groups = Array.from({ length: k }, () => []);
+  asg.forEach((j, i) => groups[j].push(points[i][0]));
+  return groups.filter(g => g.length).sort((a, b) => b.length - a.length);
+}

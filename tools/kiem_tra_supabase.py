@@ -107,6 +107,12 @@ def main(config=CONFIG, env_file=ENV_FILE):
                 except ApiError as e:
                     check(False, 'Bảng tracks có cột liked (đồng bộ bài đã thích giữa các máy)',
                           f'{e.message}. Chạy lại TOÀN BỘ file supabase/setup.sql trong SQL Editor của Supabase.')
+                try:
+                    sb._req('GET', '/rest/v1/tracks?select=genre,features&limit=1')
+                    check(True, 'Bảng tracks có cột genre, features (playlist theo tâm trạng)')
+                except ApiError as e:
+                    check(False, 'Bảng tracks có cột genre, features (playlist theo tâm trạng)',
+                          f'{e.message}. Chạy lại TOÀN BỘ file supabase/setup.sql trong SQL Editor của Supabase.')
             try:
                 sb._req('POST', f'/storage/v1/object/list/{bucket}', {'prefix': f'{sb.uid}/', 'limit': 1})
                 check(True, f'Đã có kho "{bucket}" và bạn đọc được thư mục của mình')

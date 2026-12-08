@@ -13,6 +13,12 @@ App chạy trên iPhone X (iOS 16) và các máy cũ hơn từ iOS 15 trở lên
 - **Playlist nghệ sĩ tự động:** bài của cùng nghệ sĩ được gom thành playlist mang tên nghệ sĩ, kèm ảnh nghệ sĩ. Bài của nhiều nghệ sĩ ("Sān-Z, HOYO-MiX & Jane Huang") được xếp vào từng người.
 - Thích bài hát, tạo, đổi tên và xóa playlist. Ảnh bìa playlist mặc định ghép từ 4 bài thêm vào gần nhất; đổi được bằng ảnh trong máy (⋯ → Đổi ảnh bìa), áp dụng cho cả playlist nghệ sĩ.
 - **Playlist và bài đã thích đồng bộ giữa các máy** (khi đăng nhập): tạo playlist trên máy tính thì iPhone cũng có, kể cả ảnh bìa tự chọn. Thay đổi làm lúc mất mạng được gửi lên khi có mạng lại. Bài đã thích xếp theo lần thích gần nhất.
+- **Playlist tự động, như Spotify** (Trang chủ):
+  - **Theo tâm trạng:** Chill, Động lực, Chạy bộ (nhịp 150–180 BPM), Chơi game, Tập trung, Tiệc tùng, Đêm khuya. Bài được xếp tự động theo đặc điểm âm thanh (nhịp, độ sôi động, độ sáng, độ cao trào) do máy tính đo khi bạn chạy `them_nhac.bat`, cộng thể loại từ iTunes. Mỗi lần thêm nhạc, bài mới tự được phân loại.
+  - **Dành cho bạn:** gợi ý theo giờ (sáng: Động lực, chiều: Tập trung, tối: Chill, khuya: Đêm khuya), **Gợi ý hôm nay** (bài bạn thích xen bài nên nghe lại), **Mix hằng ngày 1–3** (các nhóm bài bạn hay nghe có âm thanh giống nhau, cộng bài giống chưa nghe), **Khám phá lại** (bài lâu rồi chưa nghe, hợp gu gần đây).
+  - **Radio:** ⋯ ở bài hát → Mở radio theo bài này; ⋯ ở playlist nghệ sĩ → Radio nghệ sĩ.
+  - Các danh sách đổi mỗi ngày và giữ nguyên trong ngày. ⋯ → Lưu thành playlist để giữ lại. Tự động phát bài tương tự cũng ưu tiên bài nghe giống bài vừa nghe.
+  - Chỉ bài tải lên từ máy tính (đã phân tích) mới vào playlist theo tâm trạng; Gợi ý hôm nay, Radio và Khám phá lại dùng được cho mọi bài.
 - **Lời bài hát chạy theo nhạc:** trong trình phát, nút lời bài hát (cạnh nút danh sách chờ). Dòng đang hát được tô sáng và tự cuộn; chạm một dòng để tua tới đó. Lời lấy miễn phí từ [LRCLIB](https://lrclib.net) và chỉ được tìm khi bạn mở phần lời (gửi đi tên bài và nghệ sĩ, không gì khác); lời đã tải được lưu trên máy để xem offline. App chỉ nhận bản lời đúng tên bài, đúng nghệ sĩ và dài gần bằng bài (tránh lời của bản remix / live).
 - **Tự động phát bài tương tự** khi hết danh sách chờ: cùng nghệ sĩ trước, rồi bài cùng album, bài bạn thích / nghe nhiều. Tắt / bật trong Danh sách chờ. Mất mạng thì chỉ chọn bài đã có trên máy.
 - **Màu theo ảnh bìa:** nền trình phát, thanh phát nhỏ và đầu trang playlist / album / nghệ sĩ lấy màu chủ đạo của ảnh bìa.
@@ -89,9 +95,10 @@ Thư mục `music\` và `music-library\` nằm trong `.gitignore`: **nhạc khô
 **Khóa bí mật** (secret / service_role) thì **không bao giờ** được đưa vào repo; các script ở đây cũng không cần tới nó, vì chúng đăng nhập bằng tài khoản của bạn.
 
 ### Các script (chạy trên máy tính)
-Cài thư viện một lần: `py -m pip install mutagen pillow av` (`them_nhac.bat` tự cài nếu thiếu). Cấu hình chung trong `.env`, xem mẫu `.env.example` (`tools/cau_hinh.py`).
+Cài thư viện một lần: `py -m pip install mutagen pillow av numpy` (`them_nhac.bat` tự cài nếu thiếu). Cấu hình chung trong `.env`, xem mẫu `.env.example` (`tools/cau_hinh.py`).
 
 **`tools/gan_anh_bia.py`**: chuẩn bị nhạc (MP3 và M4A) trong thư mục nhạc, ghi kết quả ra thư mục kết quả. File nhạc gốc không bị sửa (chỉ có thể thêm ảnh bìa tải về và `tra-cuu.json`).
+- **Thể loại:** lấy từ iTunes khi tra cứu (cả với bài đã có nghệ sĩ và ảnh bìa, chỉ gửi đi tên bài và nghệ sĩ), ghi vào file kết quả; kết quả tra từ bản cũ chưa có thể loại được tra bù một lần;
 - **Nghệ sĩ:** tên file dạng `Nghệ sĩ - Tên bài` > thông tin có sẵn trong file > tự tra trên iTunes (giữ đúng dấu tiếng Việt), Deezer dự phòng (`tools/tra_cuu.py`). Chỉ gán khi chắc chắn: bỏ các bản remix / live / cover, và bản gốc phải đứng đầu ở cả hai nguồn; nếu không, dùng ngữ cảnh thư mục (phần lớn bài cùng thư mục cùng một nghệ sĩ), rồi tới nghệ sĩ trong thư viện trên Supabase (`.cache\thu-vien.json`, do `tai_len.py` ghi). Sửa kết quả: đổi tên file, hoặc sửa trong `tra-cuu.json`. Tắt tra cứu: `--khong-tra-cuu` hoặc `TRA_CUU=khong` trong `.env`;
 - **Ảnh bìa:** ảnh cùng tên > `cover.jpg` / `folder.jpg` / `album.jpg` / `front.jpg` của thư mục > ảnh có sẵn trong file > tự tải từ iTunes / Deezer. Tên ảnh khác chút ít về ký hiệu vẫn khớp, ví dụ `1% Bài.m4a` với `1_ Bài.jpg`;
 - **M4A dạng DASH** (thường gặp khi tải từ YouTube / Google; iPhone không phát được) được tự đóng gói lại thành M4A thường. Chỉ chép nguyên dữ liệu âm thanh, không mã hóa lại, nên chất lượng giữ nguyên. `tai_len.py` từ chối tải lên file DASH chưa được đóng gói lại;
@@ -101,6 +108,7 @@ Cài thư viện một lần: `py -m pip install mutagen pillow av` (`them_nhac.
 - đọc tên bài / nghệ sĩ / album / thời lượng / ảnh bìa ngay trong file; ảnh bìa được thu nhỏ còn 600×600 để app hiện Thư viện nhanh mà không phải tải cả bài;
 - chạy lại bao nhiêu lần cũng được: bài không đổi thì bỏ qua, bài đã sửa thì cập nhật, file trùng nội dung thì bỏ qua;
 - **ảnh nghệ sĩ:** mỗi nghệ sĩ trong thư viện được tìm ảnh trên Deezer (chỉ nhận người trùng khít tên, có ảnh thật), thu nhỏ 600×600, tải lên `<tài khoản>/artists/`. Ảnh bạn tự đặt (`<Tên nghệ sĩ>.jpg` / `.png` trong thư mục nhạc, không phân biệt hoa thường) luôn được dùng thay ảnh Deezer; đổi ảnh thì lần chạy sau tự thay ảnh cũ trên Supabase. Ảnh của nghệ sĩ không còn bài nào được tự xóa. Tên ghép như `Sān-Z & HOYO-MiX` được tách thành từng người, trừ khi chính tên ghép là một nhóm trên Deezer (ví dụ `Earth, Wind & Fire`);
+- **phân tích âm thanh** (`tools/phan_tich.py`, cần `numpy`): đo nhịp (BPM), độ rõ nhịp, độ to, độ dồn dập, độ sáng, độ cao trào của mỗi bài, chạy hoàn toàn trên máy tính (khoảng 1 giây một bài, không gửi nhạc đi đâu), lưu vào cột `features` cùng thể loại (`genre`, `gan_anh_bia.py` lấy từ iTunes và ghi vào file). Bài đã tải lên từ trước được phân tích bù mà không tải lại file nhạc; bài không phân tích được (im lặng, quá ngắn) được ghi nhớ để không thử lại. Supabase chưa có hai cột này thì script vẫn tải nhạc bình thường và nhắc chạy lại `setup.sql`;
 - `--dry-run` để xem trước, `--prune` để xóa trên Supabase những bài không còn trong thư mục (liệt kê rồi hỏi lại, gõ `xoa` để xác nhận; `--yes` để bỏ qua bước hỏi). Bài có trên Supabase nhưng không có trong thư mục chỉ được báo lại, không bị xóa.
 
 ```
@@ -123,7 +131,7 @@ py tools/tai_len.py --dry-run  # xem trước sẽ tải lên những gì
 - **Test tự động** quét repo: không có khóa bí mật, mật khẩu, file nhạc, `.env`; CSP khớp `supabase/config.json`.
 
 **Việc bạn cần làm trên Supabase (một lần, sau khi cập nhật):**
-1. Chạy lại **toàn bộ `supabase/setup.sql`** trong SQL Editor (an toàn, không mất dữ liệu). Bản mới thêm: bảng `playlists` và cột `liked` (đồng bộ playlist / bài đã thích), cấm `TRUNCATE`, ràng buộc dữ liệu (file phải nằm trong thư mục của chủ bài, đúng loại, độ dài hợp lý), và chỉ cho ghi vào các thư mục `music`, `covers`, `artists`, `profile`, `playlists`.
+1. Chạy lại **toàn bộ `supabase/setup.sql`** trong SQL Editor (an toàn, không mất dữ liệu). Bản mới thêm: bảng `playlists` và cột `liked` (đồng bộ playlist / bài đã thích), cột `genre` và `features` (playlist theo tâm trạng), cấm `TRUNCATE`, ràng buộc dữ liệu (file phải nằm trong thư mục của chủ bài, đúng loại, độ dài hợp lý), và chỉ cho ghi vào các thư mục `music`, `covers`, `artists`, `profile`, `playlists`.
 2. Chạy `py tools/kiem_tra_supabase.py`: mọi mục phải là ✓.
 3. **Authentication → Sign In / Providers:** giữ **tắt** "Allow new users to sign up"; tắt "Allow anonymous sign-ins".
 4. **Authentication → Policies / Passwords** (nếu có): độ dài mật khẩu tối thiểu 12, yêu cầu chữ hoa, chữ thường, số và ký hiệu. Dùng mật khẩu **riêng** cho Supabase, không dùng lại mật khẩu ở nơi khác.
@@ -145,6 +153,8 @@ py tests/run.py --serve    # mở trang test web app để xem trực tiếp tro
 
 - **Web app** (chạy trong trình duyệt headless): unit test cho `lib.js` (đọc thẻ ID3/M4A, thời lượng, tên file, tìm kiếm không dấu) và test tích hợp chạy app thật (nhập nhạc, lưu trữ, ảnh bìa, tìm kiếm, playlist, playlist nghệ sĩ, ảnh bìa ghép / tự chọn, phát nhạc, hẹn giờ, xóa bài, mở lại app).
 - **Đồng bộ Supabase** (`tests/cloud.test.js`): app thật + máy chủ Supabase **giả** (`tests/fake_supabase.py`): đăng nhập, sai mật khẩu, đồng bộ thêm / sửa / xóa bài, tải nhạc khi phát, tải trước bài kế tiếp, tải tất cả, token hết hạn, phiên bị thu hồi, Supabase lỗi, đăng xuất, đồng bộ playlist / bài đã thích (cả lúc mất mạng, cả khi chưa chạy lại setup.sql), lời bài hát (LRCLIB giả).
+- **Phân tích âm thanh** (`tests/test_tools.py`): đo đúng nhịp của bản nhạc mẫu 90 / 128 / 170 BPM, bài im lặng / quá ngắn, phân tích bù không tải lại nhạc, ghi thể loại.
+- **Playlist tự động** (`tests/lib.test.js`, `tests/app.test.js`): bài sôi động / nhẹ vào đúng tâm trạng, nhịp chạy bộ, giữ nguyên trong ngày, Mix hằng ngày, Khám phá lại, Radio, lưu thành playlist, dữ liệu lạ từ Supabase bị bỏ qua.
 - **Tính năng giống Spotify** (`tests/app.test.js`): tự động phát bài tương tự, kéo thả trong danh sách chờ và khi sửa playlist, chọn nhiều bài, màu theo ảnh bìa.
 - **Script Python**: cũng chạy với máy chủ Supabase giả, không đụng tới project thật. Việc kiểm tra quy tắc phân quyền trên project thật do `tools/kiem_tra_supabase.py` đảm nhận.
 

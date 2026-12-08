@@ -508,6 +508,30 @@ test('[đồng bộ] ảnh playlist nghệ sĩ tự chọn: lên Supabase, máy 
   await until(async () => (await mine()).length === 1 && !w.eval('ArCu').pend.size, 5000);
 });
 
+test('[tự động] đặc điểm âm thanh và thể loại từ Supabase: lưu trên máy, dữ liệu lạ thì bỏ qua; chưa có cột thì vẫn đồng bộ', async () => {
+  const f = { v: 1, bpm: 128, beat: 0.6, db: -7, flux: 170, bright: 1500, dyn: 8 };
+  const r1 = await ctl('add_track', { email: C.email, row: { title: 'Có Đặc Điểm', artist: 'DJ Mây', genre: 'Dance', features: f, sha256: 'ft-1' }, audio: b64(F.mp3Frames(30)) });
+  const r2 = await ctl('add_track', { email: C.email, row: { title: 'Đặc Điểm Lạ', artist: 'DJ Mây', features: { v: 1, bpm: '<b>' }, sha256: 'ft-2' }, audio: b64(F.mp3Frames(30)) });
+  await w.syncCloud({ quiet: true });
+  const t1 = S().byId.get(r1.id), t2 = S().byId.get(r2.id);
+  eq(t1.genre, 'Dance'); eq(t1.feat.bpm, 128); ok(!('v' in t1.feat), 'chỉ giữ các trường cần dùng');
+  eq(t2.feat, null, 'đặc điểm lạ phải bị bỏ qua');
+  eq((await dbGet('tracks', r1.id)).feat.bpm, 128, 'chưa lưu vào bộ nhớ máy');
+  // máy tính phân tích bù: máy này nhận được, báo "phân loại"
+  await ctl('update_track', { id: r2.id, row: { features: { ...f, bpm: 90 }, genre: 'R&B' } });
+  const res = await w.syncCloud({ quiet: true });
+  eq(res.analyzed, 1); eq(S().byId.get(r2.id).feat.bpm, 90); eq(S().byId.get(r2.id).genre, 'R&B');
+  // chưa chạy lại setup.sql (chưa có cột genre / features): vẫn đồng bộ, giữ đặc điểm đã có
+  await ctl('set', { has_mood_cols: false });
+  try {
+    const r = await w.syncCloud({ quiet: true });
+    ok(r, 'không đồng bộ được khi thiếu cột mới'); eq(w.eval('Cloud.features.mood'), false); eq(w.eval('Cloud.features.likes'), true);
+    eq(S().byId.get(r1.id).feat.bpm, 128, 'không được xóa đặc điểm đã có');
+  } finally { await ctl('set', { has_mood_cols: true }); }
+  await w.syncCloud({ quiet: true });
+  eq(w.eval('Cloud.features.mood'), true);
+});
+
 test('[đồng bộ] Supabase chưa chạy lại setup.sql mới: vẫn đồng bộ bài hát, nhắc chạy lại, chạy xong thì gửi bù', async () => {
   await ctl('set', { has_like_cols: false, has_playlists: false });
   const a = S().byId.get(ids.A);

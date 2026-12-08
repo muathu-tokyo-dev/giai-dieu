@@ -548,6 +548,78 @@ test('[chọn nhiều] nhấn giữ để chọn, chọn tất cả, thích / th
   await w.setLiked([t1, t2, t3].map(id => S().byId.get(id)), false);
 });
 
+test('[tự động] playlist theo tâm trạng, Gợi ý hôm nay, Mix hằng ngày, Khám phá lại, Radio theo bài / nghệ sĩ', async () => {
+  const mk = (title, artist) => F.file(F.cat(F.id3(3, [F.frame(3, 'TIT2', F.text(title, 1)), F.frame(3, 'TPE1', F.text(artist, 1))]), F.mp3Frames(60)), title + '.mp3', 'audio/mpeg');
+  const list = [];
+  for (let i = 0; i < 9; i++) list.push(['Sôi Động ' + i, 'DJ Mạnh', { bpm: 126 + i, beat: 0.7, db: -6 - i * 0.1, flux: 185, bright: 1600, dyn: 6 }, 'Dance']);
+  for (let i = 0; i < 9; i++) list.push(['Nhẹ Nhàng ' + i, 'Ca Sĩ Nhẹ', { bpm: 78 + i, beat: 0.2, db: -16 - i * 0.1, flux: 120, bright: 900, dyn: 16 }, 'R&B/Soul']);
+  await w.importFiles(list.map(([t, a]) => mk(t, a)));
+  const id = {}, now = Date.now();
+  for (const [t, , f, g] of list) {
+    const tr = S().tracks.find(x => x.title === t); id[t] = tr.id;
+    tr.feat = f; tr.genre = g;
+    if (t.endsWith(' 0') || t.endsWith(' 1') || t.endsWith(' 2')) { tr.playCount = 5; tr.lastPlayed = now - 3600e3; }   // nghe gần đây
+  }
+  const mine = new Set(Object.values(id));
+  w.setTab('home'); w.render();
+  ok(view().textContent.includes('Theo tâm trạng') && view().textContent.includes('Dành cho bạn'), 'thiếu mục playlist tự động trên Trang chủ');
+  const cards = [...view().querySelectorAll('[data-go^="station:"]')].map(b => b.dataset.go);
+  for (const want of ['station:mood:chill', 'station:mood:motivation', 'station:today', 'station:mix:1'])
+    ok(cards.includes(want), `thiếu ${want}: ${cards}`);
+  const st = k => w.station(k);
+  const chill = st('mood:chill'), mot = st('mood:motivation');
+  ok(chill.ids.length >= 5 && chill.ids.every(x => x.startsWith && S().byId.get(x).title.startsWith('Nhẹ')), 'Chill: ' + chill.ids.map(x => S().byId.get(x).title));
+  ok(mot.ids.length >= 5 && mot.ids.every(x => S().byId.get(x).title.startsWith('Sôi')), 'Động lực: ' + mot.ids.map(x => S().byId.get(x).title));
+  eq(chill.ids.filter(x => !mine.has(x)).length, 0, 'bài chưa phân tích không vào playlist tâm trạng');
+  // giữ nguyên trong ngày (kể cả khi tính lại)
+  w.eval('AUTO').key = ''; eq(st('mood:chill').ids.join(), chill.ids.join(), 'cùng ngày phải cùng danh sách');
+  // mở và phát
+  view().querySelector('[data-go="station:mood:chill"]').click();
+  ok(view().querySelector('.dhead h1').textContent === 'Chill', 'không mở được trang Chill');
+  eq(view().querySelectorAll('.row[data-id]').length, chill.ids.length);
+  view().querySelector('.playround').click();
+  eq(S().queue.join(), chill.ids.join(), 'phát không đúng danh sách'); eq(S().from, 'Chill');
+  w.document.querySelector('#audio').pause();
+  // lưu thành playlist
+  w.stationMenu(st('mood:chill'));
+  [...w.document.querySelectorAll('#overlay .it')].find(b => b.textContent === 'Lưu thành playlist').click();
+  const f = await until(() => w.document.querySelector('#overlay form'), 3000, 'không hiện form tạo playlist');
+  f.elements.name.value = 'Chill của tôi'; f.requestSubmit();
+  const pl = await until(() => S().playlists.find(p => p.name === 'Chill của tôi'), 3000, 'chưa lưu thành playlist');
+  eq(pl.trackIds.join(), chill.ids.join());
+  w.back();
+  // Gợi ý hôm nay, Mix hằng ngày, Khám phá lại
+  const today = st('today');
+  ok(today.ids.length >= 6 && new Set(today.ids).size === today.ids.length, 'Gợi ý hôm nay: ' + today.ids.length);
+  ok(!today.ids.includes(id['Sôi Động 0']), 'bài vừa nghe 1 giờ trước không vào nhóm bài quen của Gợi ý hôm nay');
+  const mix = st('mix:1');
+  ok(mix && mix.ids.length >= 8, 'thiếu Mix hằng ngày 1'); ok(mix.sub.includes('và hơn nữa'), mix.sub);
+  const disc = st('discover');
+  ok(disc.ids.length >= 5, 'thiếu Khám phá lại');
+  ok(!disc.ids.some(x => (S().byId.get(x).lastPlayed || 0) > now - 21 * 86400e3), 'Khám phá lại có bài vừa nghe');
+  // Radio theo bài: mở từ menu bài hát, bài gốc đầu tiên, sau đó là bài nghe giống
+  w.trackMenu(id['Sôi Động 3']);
+  [...w.document.querySelectorAll('#overlay .it')].find(b => b.textContent === 'Mở radio theo bài này').click();
+  eq(w.route().v, 'station'); eq(w.route().a, 'radio:' + id['Sôi Động 3']);
+  const rows = [...view().querySelectorAll('.row[data-id]')].map(r => S().byId.get(r.dataset.id).title);
+  eq(rows[0], 'Sôi Động 3', 'bài gốc phải đứng đầu radio');
+  ok(rows.slice(1, 9).every(t => t.startsWith('Sôi')), 'radio phải ưu tiên bài nghe giống: ' + rows.slice(1, 9));
+  w.back();
+  // Radio nghệ sĩ: xen kẽ bài của nghệ sĩ và bài giống
+  w.artistMenu(w.findArtist('Ca Sĩ Nhẹ'));
+  [...w.document.querySelectorAll('#overlay .it')].find(b => b.textContent === 'Radio nghệ sĩ').click();
+  const ar = st(w.route().a);
+  eq(ar.title, 'Radio Ca Sĩ Nhẹ'); ok(S().byId.get(ar.ids[0]).artist === 'Ca Sĩ Nhẹ');
+  w.back();
+  // bỏ hết đặc điểm: không còn playlist tâm trạng, Gợi ý hôm nay vẫn có
+  for (const x of mine) S().byId.get(x).feat = null;
+  ok(!st('mood:chill').ids.length, 'chưa phân tích thì không có playlist tâm trạng'); ok(st('today').ids.length);
+  // dọn
+  for (const x of mine) await w.eval('removeLocal')(x);
+  await w.eval('dbDel')('playlists', pl.id); S().playlists.splice(S().playlists.indexOf(pl), 1);
+  w.setTab('home');
+});
+
 test('[bảo mật] tên bài / nghệ sĩ / album / playlist / hồ sơ chứa mã HTML: chỉ hiện chữ, không chạy mã', async () => {
   const X = ['<img src=x onerror="window.__xss=1">', '"><svg onload="window.__xss=2">', "'><script>window.__xss=3<\/script>",
     '<a href="javascript:window.__xss=4">bấm</a>', '{{constructor}}<style>*{display:none}</style>'];
@@ -568,7 +640,8 @@ test('[bảo mật] tên bài / nghệ sĩ / album / playlist / hồ sơ chứa 
   const views = [() => w.setTab('home'), () => { S().lib = 'songs'; w.setTab('library'); }, () => { S().lib = 'playlists'; w.render(); },
     () => { S().lib = 'artists'; w.render(); }, () => { S().lib = 'albums'; w.render(); },
     () => { w.setTab('search'); S().q = 'img'; w.render(); }, () => w.go({ v: 'artist', a: X[1] }), () => w.go({ v: 'album', a: X[2] }),
-    () => w.go({ v: 'playlist', a: p.id }), () => w.go({ v: 'profile' }), () => w.trackMenu(t.id), () => w.playlistMenu(p)];
+    () => w.go({ v: 'playlist', a: p.id }), () => w.go({ v: 'profile' }), () => w.trackMenu(t.id), () => w.playlistMenu(p),
+    () => w.go({ v: 'station', a: 'radio:' + t.id }), () => w.go({ v: 'station', a: 'aradio:' + X[1] }), () => w.stationMenu(w.station('radio:' + t.id))];
   for (const [i, v] of views.entries()) { v(); await wait(30); check('màn hình ' + i); w.closeOverlay(); }
   ok(view().textContent.includes('Hà My') || true);
   w.go({ v: 'playlist', a: p.id });

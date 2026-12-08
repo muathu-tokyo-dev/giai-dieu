@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from PIL import Image                                          # noqa: E402
 from mutagen.id3 import ID3, TIT2, TPE1, TALB                  # noqa: E402
 from mutagen.mp4 import MP4, MP4Cover                          # noqa: E402
-import cau_hinh, gan_anh_bia, kiem_tra_supabase, tai_len, tra_cuu  # noqa: E402
+import cau_hinh, gan_anh_bia, kiem_tra_supabase, phan_tich, tai_len, tra_cuu  # noqa: E402
 from fake_supabase import FakeSupabase, KEY                    # noqa: E402
 
 FRAME = b'\xff\xfb\x90\x00' + bytes(413)                       # khung MP3 128 kbps, 44.1 kHz
@@ -51,6 +51,28 @@ def dash_m4a(path, seconds=2, title=None):
             o.mux(pkt)
     if title:
         m = MP4(path); m.add_tags() if m.tags is None else None; m.tags['©nam'] = [title]; m.save()
+
+
+def click_m4a(path, bpm, seconds=12, loud=0.6):
+    """M4A thật (AAC) có tiếng "tách" đều theo nhịp bpm, để kiểm tra phân tích âm thanh. Cần PyAV + numpy."""
+    import av, numpy as np
+    sr = 44100
+    x = np.zeros(int(seconds * sr), np.float32)
+    rng = np.random.default_rng(1)
+    n = int(0.04 * sr)
+    env = np.exp(-np.arange(n) / (0.008 * sr)).astype(np.float32)
+    for k in range(int(seconds * bpm / 60)):
+        s = int(k * 60 / bpm * sr)
+        seg = x[s:s + n]
+        seg += (env * rng.normal(0, 1, n).astype(np.float32))[:len(seg)]
+    x = x / max(1e-9, float(np.abs(x).max())) * loud
+    with av.open(str(path), 'w', format='mp4') as o:
+        st = o.add_stream('aac', rate=sr, layout='mono')
+        f = av.AudioFrame.from_ndarray(x.reshape(1, -1), format='flt', layout='mono'); f.sample_rate = sr
+        for pkt in st.encode(f):
+            o.mux(pkt)
+        for pkt in st.encode(None):
+            o.mux(pkt)
 
 
 def audio_packets(path):
@@ -515,6 +537,77 @@ class AnhNgheSiTest(TaiLenBase):
         self.assertIn('Không lấy được ảnh nghệ sĩ (mất mạng?)', out)
 
 
+@unittest.skipUnless(phan_tich.available(), 'chưa cài numpy / av')
+class PhanTichTest(TempDir):
+    def test_do_nhip_va_dac_diem(self):
+        for bpm in (90, 128, 170):
+            p = self.tmp / f'{bpm}.m4a'; click_m4a(p, bpm)
+            f = phan_tich.analyze(p)
+            self.assertEqual(set(f), {'v', 'bpm', 'beat', 'db', 'flux', 'bright', 'dyn'})
+            self.assertAlmostEqual(f['bpm'], bpm, delta=2, msg=f)
+            self.assertGreater(f['beat'], 0.5, 'nhịp đều phải rõ')
+            self.assertEqual(f['v'], phan_tich.VERSION)
+            json.dumps(f)                                               # lưu được vào cột jsonb
+        quiet = phan_tich.analyze(self.tmp / '128.m4a')
+        p = self.tmp / 'nho.m4a'; click_m4a(p, 128, loud=0.05)
+        self.assertLess(phan_tich.analyze(p)['db'], quiet['db'] - 15, 'bài nhỏ hơn phải đo ra nhỏ hơn')
+
+    def test_qua_ngan_hoac_im_lang(self):
+        p = self.tmp / 'ngan.m4a'; click_m4a(p, 120, seconds=3)
+        self.assertIsNone(phan_tich.analyze(p))
+        p = self.tmp / 'im.mp3'; p.write_bytes(mp3_bytes(800))           # ~20 giây im lặng
+        self.assertIsNone(phan_tich.analyze(p))
+
+
+@unittest.skipUnless(phan_tich.available(), 'chưa cài numpy / av')
+class PhanLoaiTest(TaiLenBase):
+    """tai_len.py phân tích âm thanh + gửi thể loại cho playlist theo tâm trạng trong app."""
+    def setUp(self):
+        super().setUp()
+        click_m4a(self.lib / 'Nhịp Nhanh.m4a', 170)
+        m = MP4(self.lib / 'Nhịp Nhanh.m4a'); m.add_tags() if m.tags is None else None
+        m.tags['\xa9nam'] = ['Nhịp Nhanh']; m.tags['\xa9ART'] = ['DJ Test']; m.tags['\xa9gen'] = ['Electronic']; m.save()
+
+    def test_bai_moi_duoc_phan_tich(self):
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        r = self.rows()['Nhịp Nhanh.m4a']
+        self.assertEqual(r['genre'], 'Electronic')
+        self.assertAlmostEqual(r['features']['bpm'], 170, delta=2)
+        self.assertIn('Đã phân tích âm thanh', out)
+        self.assertEqual(self.rows()['Sơn Tùng M-TP - Lạc Trôi.mp3']['features'], {'v': phan_tich.VERSION},
+                         'file im lặng: không có đặc điểm (ghi nhớ để không thử lại)')
+        self.assertEqual(len(self.fake.rows), 4, 'không phân tích được vẫn tải nhạc bình thường')
+
+    def test_bai_da_tai_len_truoc_day_duoc_phan_tich_bu(self):
+        self.fake.has_mood_cols = False
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        self.assertIn('chưa có cột genre / features', out)
+        self.assertTrue(all(r['features'] is None for r in self.fake.rows))
+        self.assertNotIn('Không phân tích được', out)
+        self.fake.has_mood_cols = True                                    # bạn chạy lại setup.sql
+        n = len(self.storage_posts())
+        code, out = self.upload()
+        self.assertEqual(len(self.storage_posts()), n, 'phân tích bù không được tải lại file nhạc')
+        r = self.rows()['Nhịp Nhanh.m4a']
+        self.assertEqual(r['genre'], 'Electronic'); self.assertAlmostEqual(r['features']['bpm'], 170, delta=2)
+        self.assertIn('Đã phân tích âm thanh 1 bài', out)
+        code, out = self.upload()
+        self.assertNotIn('Phân tích:', out, 'đã phân tích thì không phân tích lại')
+        # đổi cách đo (phiên bản mới): phân tích lại
+        with mock.patch.object(phan_tich, 'VERSION', phan_tich.VERSION + 1):
+            code, out = self.upload()
+        self.assertIn('Phân tích: Nhịp Nhanh.m4a', out)
+
+    def test_chay_thu_khong_ghi_gi(self):
+        self.upload()
+        for r in self.fake.rows:
+            r['features'] = None
+        self.upload('--dry-run')
+        self.assertTrue(all(r['features'] is None for r in self.fake.rows))
+
+
 class KiemTraSupabaseTest(TempDir):
     def setUp(self):
         super().setUp()
@@ -542,13 +635,15 @@ class KiemTraSupabaseTest(TempDir):
         self.assertIn('✓ Đã có bảng playlists', out)
         self.assertIn('✓ Người chưa đăng nhập KHÔNG đọc được bảng playlists', out)
         self.assertIn('✓ Bảng tracks có cột liked', out)
+        self.assertIn('✓ Bảng tracks có cột genre, features', out)
 
     def test_chua_chay_lai_setup_sql_moi(self):
-        self.fake.has_playlists = False; self.fake.has_like_cols = False
+        self.fake.has_playlists = False; self.fake.has_like_cols = False; self.fake.has_mood_cols = False
         code, out = self.check()
         self.assertEqual(code, 1)
         self.assertIn('✗ Đã có bảng playlists', out)
         self.assertIn('✗ Bảng tracks có cột liked', out)
+        self.assertIn('✗ Bảng tracks có cột genre, features', out)
         self.assertIn('✓ Đọc được danh sách bài của bạn', out, 'bảng tracks cũ vẫn dùng được')
 
     def test_project_moi_chua_cai_dat(self):
@@ -687,6 +782,24 @@ class TraCuuTest(TempDir):
         with mock.patch.dict(os.environ, {'TRA_CUU': 'co'}):
             return run(lambda argv: gan_anh_bia.main(argv, lookup=web.lookup()),
                        ['--input', str(m), '--output', str(self.tmp / 'lib'), *extra])
+
+    def test_ghi_the_loai_va_tra_bu_cho_ket_qua_cu(self):
+        m = self.make_music(); web = web_with_songs()
+        for r in web.itunes[tra_cuu.norm('Lạc Trôi')]:
+            r['primaryGenreName'] = 'V-Pop'
+        cache = m / 'tra-cuu.json'
+        q = {'title': 'Lạc Trôi', 'artist': ''}
+        cache.write_text(json.dumps({'Lạc Trôi.m4a': {'query': q, 'status': 'ok', 'artist': 'Sơn Tùng M-TP', 'album': 'Lạc Trôi',
+                                                       'art': None, 'src': 'iTunes', 'matched': 'Lạc Trôi'}}), encoding='utf-8')
+        code, out = self.run_tool(m, web)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Tra thể loại: Lạc Trôi', out)
+        self.assertEqual(MP4(self.tmp / 'lib' / 'Lạc Trôi.m4a').tags['©gen'], ['V-Pop'])
+        self.assertEqual(json.loads(cache.read_text(encoding='utf-8'))['Lạc Trôi.m4a']['genre'], 'V-Pop')
+        n = len(web.calls)
+        self.run_tool(m, web)
+        self.assertFalse([c for c in web.calls[n:] if 'L%E1%BA%A1c' in c or 'Lạc' in urllib.parse.unquote(c)], 'đã có thể loại thì không tra lại')
+        self.assertEqual(tai_len.read_track(self.tmp / 'lib' / 'Lạc Trôi.m4a')[0]['genre'], 'V-Pop')
 
     def test_tu_tim_nghe_si_va_tai_anh_bia(self):
         m = self.make_music(); web = web_with_songs()
@@ -959,7 +1072,8 @@ class BaoMatTest(TempDir):
                      'alter table public.playlists enable row level security', 'revoke all on public.playlists from anon',
                      'revoke truncate, references, trigger on public.playlists from authenticated',
                      "starts_with(cover_path, owner::text || '/playlists/')",
-                     'add column if not exists liked boolean'):
+                     'add column if not exists liked boolean', 'add column if not exists features jsonb',
+                     "jsonb_typeof(features) = 'object'"):
             if need == "public, file_size_limit":
                 self.assertRegex(sql, r"values \('library', 'library', false"); continue
             self.assertIn(need, sql)

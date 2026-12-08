@@ -32,7 +32,7 @@ import argparse, json, os, re, shutil, struct, sys, unicodedata
 from pathlib import Path
 
 try:
-    from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, APIC
+    from mutagen.id3 import ID3, ID3NoHeaderError, TIT2, TPE1, TALB, TCON, APIC
     from mutagen.mp4 import MP4, MP4Cover
 except ImportError:
     sys.exit('Thiếu thư viện mutagen. Cài bằng lệnh:  py -m pip install mutagen')
@@ -87,21 +87,21 @@ def image_mime(data):
 
 
 def read_existing(path):
-    """Thông tin có sẵn trong file: {'title', 'artist', 'album', 'art': có ảnh bìa bên trong không}."""
+    """Thông tin có sẵn trong file: {'title', 'artist', 'album', 'genre', 'art': có ảnh bìa bên trong không}."""
     first = lambda v: str(v[0]).strip() if v else ''
     if path.suffix.lower() == '.m4a':
         t = MP4(path).tags or {}
         return {'title': first(t.get('\xa9nam')), 'artist': first(t.get('\xa9ART')) or first(t.get('aART')),
-                'album': first(t.get('\xa9alb')), 'art': bool(t.get('covr'))}
+                'album': first(t.get('\xa9alb')), 'genre': first(t.get('\xa9gen')), 'art': bool(t.get('covr'))}
     try:
         t = ID3(path)
     except ID3NoHeaderError:
-        return {'title': '', 'artist': '', 'album': '', 'art': False}
+        return {'title': '', 'artist': '', 'album': '', 'genre': '', 'art': False}
     return {'title': first(t.get('TIT2')), 'artist': first(t.get('TPE1')) or first(t.get('TPE2')),
-            'album': first(t.get('TALB')), 'art': bool(t.getall('APIC'))}
+            'album': first(t.get('TALB')), 'genre': first(t.get('TCON')), 'art': bool(t.getall('APIC'))}
 
 
-def tag_mp3(path, artist, title, keep_existing, img_data, img_mime, album=None):
+def tag_mp3(path, artist, title, keep_existing, img_data, img_mime, album=None, genre=None):
     try:
         tags = ID3(path)
     except ID3NoHeaderError:
@@ -112,6 +112,8 @@ def tag_mp3(path, artist, title, keep_existing, img_data, img_mime, album=None):
         tags.setall('TPE1', [TPE1(encoding=3, text=artist)])
     if album and not tags.get('TALB'):
         tags.setall('TALB', [TALB(encoding=3, text=album)])
+    if genre and not tags.get('TCON'):
+        tags.setall('TCON', [TCON(encoding=3, text=genre)])
     if img_data:
         tags.delall('APIC')
         tags.add(APIC(encoding=3, mime=img_mime, type=3, desc='Cover', data=img_data))
@@ -119,7 +121,7 @@ def tag_mp3(path, artist, title, keep_existing, img_data, img_mime, album=None):
     tags.save(path, v2_version=3)
 
 
-def tag_m4a(path, artist, title, keep_existing, img_data, img_mime, album=None):
+def tag_m4a(path, artist, title, keep_existing, img_data, img_mime, album=None, genre=None):
     f = MP4(path)
     if f.tags is None:
         f.add_tags()
@@ -130,6 +132,8 @@ def tag_m4a(path, artist, title, keep_existing, img_data, img_mime, album=None):
         t['\xa9ART'] = [artist]
     if album and not t.get('\xa9alb'):
         t['\xa9alb'] = [album]
+    if genre and not t.get('\xa9gen'):
+        t['\xa9gen'] = [genre]
     if img_data:
         fmt = MP4Cover.FORMAT_PNG if img_mime == 'image/png' else MP4Cover.FORMAT_JPEG
         t['covr'] = [MP4Cover(img_data, imageformat=fmt)]
@@ -272,7 +276,7 @@ def main(argv=None, lookup=None):
         try:
             existing = read_existing(song)
         except Exception:
-            existing = {'title': '', 'artist': '', 'album': '', 'art': False}   # file hỏng: bước gắn thẻ sẽ báo lỗi
+            existing = {'title': '', 'artist': '', 'album': '', 'genre': '', 'art': False}   # file hỏng: bước gắn thẻ sẽ báo lỗi
 
         # ảnh bìa: ảnh cùng tên > ảnh chung của thư mục > ảnh có sẵn trong file > tải từ mạng (bước 3)
         img_data = img_mime = None
@@ -292,13 +296,24 @@ def main(argv=None, lookup=None):
         known_artist = artist or existing['artist']
         has_art = bool(img_data) or existing['art']
         hit = None
-        if not known_artist or not has_art:
+        # Tra cứu cả khi chỉ thiếu thể loại (dùng cho playlist theo tâm trạng trong app).
+        if not known_artist or not has_art or not existing['genre']:
             query = {'title': title, 'artist': known_artist or ''}
             hit = cache.get(relkey)
             if hit and hit.get('query') != query:
                 hit = None                               # tên file / nghệ sĩ đã đổi: kết quả cũ không còn đúng
             if hit and hit.get('status') == 'ambiguous' and 'choices' not in hit and online:
                 hit = None                               # ghi nhớ từ bản cũ, thiếu danh sách lựa chọn: tra lại
+            if hit and hit.get('status') == 'ok' and 'genre' not in hit and online:
+                # ghi nhớ từ bản cũ, chưa có thể loại: tra lại, chỉ lấy thể loại nếu vẫn ra đúng nghệ sĩ đó
+                try:
+                    print(f'[{i}/{len(music)}] Tra thể loại: {title}', flush=True)
+                    new = lookup.find(title, known_artist or None)
+                    same = new.get('status') == 'ok' and tra_cuu.artist_key(new.get('artist', '')) == tra_cuu.artist_key(hit.get('artist', ''))
+                    hit = {**hit, 'genre': new.get('genre', '') if same else ''}
+                    cache[relkey] = hit; cache_dirty = True
+                except tra_cuu.LookupFailed as e:
+                    lookup_errors.append((rel, str(e)))
             if not hit and online:
                 try:
                     print(f'[{i}/{len(music)}] Tra cứu: {title}' + (f' ({known_artist})' if known_artist else ''), flush=True)
@@ -335,6 +350,7 @@ def main(argv=None, lookup=None):
                 c = picks[0]
                 p['hit'] = {'query': h['query'], 'status': 'ok', 'artist': c['artist'], 'album': c.get('album', ''),
                             'art': c.get('art'), 'src': c.get('src', '?'), 'matched': c.get('title', ''), 'how': how,
+                            'genre': c.get('genre', ''),
                             'choices': h.get('choices', [])}
                 cache[p['relkey']] = p['hit']; cache_dirty = True
                 break
@@ -342,7 +358,7 @@ def main(argv=None, lookup=None):
     # ---- Bước 3: gắn thẻ, tải ảnh bìa còn thiếu, ghi file kết quả ----
     for p in plan:
         song, rel, artist, title, existing = p['song'], p['rel'], p['artist'], p['title'], p['existing']
-        img_data, img_mime, has_art, hit, album = p['img_data'], p['img_mime'], p['has_art'], p['hit'], None
+        img_data, img_mime, has_art, hit, album, genre = p['img_data'], p['img_mime'], p['has_art'], p['hit'], None, None
         if hit and hit.get('status') == 'ok':
             if not p['known'] and hit.get('artist'):
                 artist = hit['artist']
@@ -351,6 +367,8 @@ def main(argv=None, lookup=None):
                 found.append((rel, f"{hit['artist']} ({how})"))
             if not existing['album'] and hit.get('album'):
                 album = hit['album']
+            if not existing['genre'] and hit.get('genre'):
+                genre = hit['genre']
             if not has_art and hit.get('art') and lookup and not args.dry_run:
                 try:
                     data = lookup.download_art(hit['art'])
@@ -383,7 +401,7 @@ def main(argv=None, lookup=None):
                     shutil.copy2(song, tmp)              # chỉ sửa bản sao, không đụng file gốc
                 tagger = tag_m4a if song.suffix.lower() == '.m4a' else tag_mp3
                 # Tên file không ghi nghệ sĩ thì giữ tên bài có sẵn trong file (nếu có).
-                tagger(tmp, artist, title, not parse_name(song.stem)[0], img_data, img_mime, album)
+                tagger(tmp, artist, title, not parse_name(song.stem)[0], img_data, img_mime, album, genre)
                 os.replace(tmp, out)
             except Exception as e:                       # file hỏng, thẻ lỗi, ổ đĩa đầy, …
                 errors.append((rel, str(e).strip() or 'không đọc được thông tin trong file, file có thể bị hỏng'))

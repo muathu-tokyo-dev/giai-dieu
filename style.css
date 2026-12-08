@@ -287,3 +287,19 @@ h2 small{font-size:13px;font-weight:500}
 .row.edit:active{opacity:1}
 .sortlist>.row{background:var(--bg)}
 .dhead .cover.md{width:150px}
+
+/* Playlist tự động (theo tâm trạng, Mix hằng ngày, Radio…) */
+.cover.st{flex-direction:column;gap:6px;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.35)}
+.cover.st .ic{width:38%;height:38%}
+.cover.st b{font-size:15px;letter-spacing:.2px}
+.cover.lg.st b{font-size:22px}
+.cover.sm.st b{display:none}
+.cover.sm.st .ic{width:55%;height:55%}
+.stc{position:relative;display:block;border-radius:8px;overflow:hidden}
+.stc.md{width:100%}
+.stc.sm{width:44px;height:44px;border-radius:6px}
+.stl{position:absolute;left:0;right:0;bottom:0;padding:4px 8px;font-size:12px;font-weight:700;color:#fff;
+  display:flex;align-items:center;gap:4px;opacity:.94}
+.stc.lg .stl{font-size:15px;padding:7px 10px}
+.stc.sm .stl{display:none}
+.hint{font-size:13px;margin:10px 2px 0;line-height:1.45}

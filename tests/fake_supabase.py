@@ -24,7 +24,7 @@ BUCKET = 'library'
 MAX_FILE = 50 * 1024 * 1024
 MIMES = {'audio/mpeg', 'audio/mp4', 'image/jpeg'}
 COLUMNS = ['id', 'owner', 'title', 'artist', 'album', 'track_no', 'duration', 'size', 'mime', 'audio_path',
-           'cover_path', 'source_name', 'sha256', 'created_at', 'updated_at', 'liked', 'liked_at']
+           'cover_path', 'source_name', 'sha256', 'created_at', 'updated_at', 'liked', 'liked_at', 'genre', 'features']
 PL_COLUMNS = ['owner', 'id', 'name', 'track_ids', 'cover_path', 'created_at', 'updated_at']
 PL_ID = re.compile(r'^[0-9A-Za-z_-]{1,64}$')
 CORS = {
@@ -100,6 +100,7 @@ class FakeSupabase:
         self.fail_sign = False     # không tạo được link tạm (app phải tải cả bài như cũ)
         self.has_like_cols = True  # False: project chưa chạy lại setup.sql mới (chưa có cột liked)
         self.has_playlists = True  # False: chưa có bảng playlists
+        self.has_mood_cols = True  # False: chưa có cột genre / features
         self.lyrics = []           # kết quả trả về cho /lrclib/api/search (giả lập lrclib.net)
         self.lyrics_fail = False
 
@@ -118,7 +119,7 @@ class FakeSupabase:
         """Thêm một bài (như tools/tai_len.py) cho tài khoản uid, kèm file nhạc / ảnh bìa nếu có."""
         tid = row.get('id') or str(uuid.uuid4())
         ext = '.m4a' if row.get('mime') == 'audio/mp4' else '.mp3'
-        r = {c: None for c in COLUMNS} | {'artist': '', 'album': '', 'track_no': 0, 'duration': 0, 'size': 0, 'liked': False,
+        r = {c: None for c in COLUMNS} | {'artist': '', 'album': '', 'track_no': 0, 'duration': 0, 'size': 0, 'liked': False, 'genre': '',
                                            'mime': 'audio/mpeg', 'source_name': tid, 'sha256': uuid.uuid4().hex}
         r |= row | {'id': tid, 'owner': uid, 'created_at': now_iso(), 'updated_at': now_iso(),
                     'audio_path': f'{uid}/music/{tid}{ext}'}
@@ -304,13 +305,13 @@ class FakeSupabase:
             if 'id' in q:
                 tid = q['id'][0].removeprefix('eq.')
                 mine = [r for r in mine if r['id'] == tid]
-            no_col = (400, {'code': '42703', 'message': 'column tracks.liked does not exist'})
+            absent = (set() if self.has_like_cols else {'liked', 'liked_at'}) | (set() if self.has_mood_cols else {'genre', 'features'})
             if method == 'GET':
                 cols = q.get('select', ['*'])[0].split(',')
-                if not self.has_like_cols and ({'liked', 'liked_at'} & set(cols)):
-                    return no_col
-                if not self.has_like_cols and cols == ['*']:
-                    cols = [c for c in COLUMNS if c not in ('liked', 'liked_at')]
+                if absent & set(cols):
+                    return 400, {'code': '42703', 'message': f'column tracks.{sorted(absent & set(cols))[0]} does not exist'}
+                if cols == ['*']:
+                    cols = [c for c in COLUMNS if c not in absent]
                 rows = sorted(mine, key=lambda r: r['created_at'])
                 off, lim = int(q.get('offset', [0])[0]), int(q.get('limit', [10 ** 9])[0])
                 return 200, [{c: r[c] for c in (COLUMNS if cols == ['*'] else cols)} for r in rows[off:off + lim]]
@@ -319,14 +320,16 @@ class FakeSupabase:
                     return 409, {'code': '23505', 'message': 'duplicate key value violates unique constraint'}
                 if data.get('owner', uid) != uid:
                     return 403, {'code': '42501', 'message': 'new row violates row-level security policy'}
-                row = {c: None for c in COLUMNS} | {'artist': '', 'album': '', 'track_no': 0, 'duration': 0, 'size': 0}
+                if absent & set(data):
+                    return 400, {'code': 'PGRST204', 'message': f"Could not find the '{sorted(absent & set(data))[0]}' column of 'tracks' in the schema cache"}
+                row = {c: None for c in COLUMNS} | {'artist': '', 'album': '', 'track_no': 0, 'duration': 0, 'size': 0, 'genre': ''}
                 row |= data | {'id': data.get('id') or str(uuid.uuid4()), 'owner': uid,
                                'created_at': now_iso(), 'updated_at': now_iso()}
                 self.rows.append(row)
                 return 201, [row]
             if method == 'PATCH':
-                if not self.has_like_cols and ({'liked', 'liked_at'} & set(data)):
-                    return 400, {'code': 'PGRST204', 'message': "Could not find the 'liked' column of 'tracks' in the schema cache"}
+                if absent & set(data):
+                    return 400, {'code': 'PGRST204', 'message': f"Could not find the '{sorted(absent & set(data))[0]}' column of 'tracks' in the schema cache"}
                 if 'owner' in data and data['owner'] != uid:
                     return 403, {'code': '42501', 'message': 'new row violates row-level security policy'}
                 for r in mine:

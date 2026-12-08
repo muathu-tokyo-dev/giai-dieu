@@ -28,6 +28,15 @@ const IC = {
   down: ['s', '<path d="M6 9l6 6 6-6"/>'],
   queue: ['s', '<path d="M3 6h13M3 12h13M3 18h8"/><circle cx="17" cy="18" r="2.5"/><path d="M19.5 18V9l2-1"/>'],
   moon: ['s', '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'],
+  radio: ['s', '<circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>'],
+  spark: ['s', '<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'],
+  leaf: ['s', '<path d="M5 19c0-8 5-14 15-15-1 10-7 15-15 15z"/><path d="M5 19l7-7"/>'],
+  bolt: ['s', '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'],
+  run: ['s', '<circle cx="14" cy="4.5" r="2"/><path d="M8 21l3-6 3 2v5M6 12l3-4 4 1 2 4h4M11 15l-2-4"/>'],
+  game: ['s', '<rect x="2.5" y="7" width="19" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3M15.5 12h.01M18 14h.01"/>'],
+  target: ['s', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>'],
+  party: ['s', '<path d="M4 20l5-14 9 9z"/><path d="M14 4l1 2M19 5l-2 2M20 10h-2M9 6l1.5 4.5"/>'],
+  compass: ['s', '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>'],
   note: ['s', '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'],
   user: ['s', '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'],
   disc: ['s', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>'],
@@ -503,7 +512,8 @@ async function deletePlaylist(p) {
   if (p.synced || pushingPl.has(p.id) || p.cover) { savePlDel(loadPlDel().concat({ id: p.id, cover: p.cover || null })); queuePush(); }
 }
 function artistMenu(a) {
-  sheet(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? 'ảnh nghệ sĩ' : 'ghép 4 bài gần nhất'),
+  sheet([{ label: 'Radio nghệ sĩ', icon: 'radio', fn: () => go({ v: 'station', a: 'aradio:' + a.name }) }]
+    .concat(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? 'ảnh nghệ sĩ' : 'ghép 4 bài gần nhất')),
     `<div class="sh">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Playlist nghệ sĩ · ${a.ids.length} bài</div></div></div>`);
 }
 
@@ -622,6 +632,7 @@ function trackMenu(id, ctx) {
     { label: 'Phát tiếp theo', icon: 'next1', fn: () => playNext(id) },
     { label: 'Thêm vào danh sách chờ', icon: 'addq', fn: () => addToQueue(id) },
     { label: 'Thêm vào playlist', icon: 'plus', fn: () => addToPlaylistSheet(id) },
+    { label: 'Mở radio theo bài này', icon: 'radio', fn: () => { closePlayer(); go({ v: 'station', a: 'radio:' + id }); } },
   ];
   if (ctx && ctx.playlist) items.push({ label: 'Xóa khỏi playlist này', icon: 'x', fn: async () => {
     const p = ctx.playlist; p.trackIds = p.trackIds.filter(x => x !== id); await touchPlaylist(p); render(); } });
@@ -827,6 +838,144 @@ function addToQueue(ids) {
   toast(ids.length > 1 ? `Đã thêm ${ids.length} bài vào danh sách chờ` : 'Đã thêm vào danh sách chờ'); saveState(); prepareNext();
 }
 
+/* ---------------- playlist tự động: theo tâm trạng, Radio, Mix hằng ngày, Gợi ý hôm nay, Khám phá lại ----------------
+   Dựng từ đặc điểm âm thanh (tools/phan_tich.py, cột features) + thể loại + thói quen nghe trên máy này. Thuật toán
+   trong lib.js (moodVectors, buildMood, featSim, clusterTracks). Danh sách "hằng ngày" giữ nguyên trong ngày (xáo theo
+   hạt giống là ngày), đổi khi sang ngày mới hoặc khi thư viện thay đổi. */
+const AUTO = { key: '', vecs: new Map(), lists: new Map() };
+function autoData() {
+  const key = dayKey() + '|' + S.tracks.map(t => t.id + (t.feat ? '+' : '')).join(',');
+  if (AUTO.key !== key) { AUTO.key = key; AUTO.vecs = moodVectors(S.tracks); AUTO.lists = new Map(); }
+  return AUTO;
+}
+const DAY = 86400000;
+const tasteWeight = t => Math.log1p(t.playCount || 0) + (t.liked ? 1.5 : 0) + (Date.now() - (t.lastPlayed || 0) < 14 * DAY ? 0.5 : 0);
+const sameArtist = (a, b) => { const s = new Set(artistsOf(a).map(akey)); return artistsOf(b).some(n => s.has(akey(n)) && n !== UNKNOWN_ARTIST); };
+function topArtists(ids, n = 3) {
+  const c = new Map();
+  for (const id of ids) for (const a of artistsOf(S.byId.get(id))) if (a !== UNKNOWN_ARTIST) c.set(a, (c.get(a) || 0) + 1);
+  return [...c].sort((x, y) => y[1] - x[1]).slice(0, n).map(x => x[0]);
+}
+const artistLine = ids => { const a = topArtists(ids); return a.length ? a.join(', ') + ' và hơn nữa' : ''; };
+function dailyMixes(A) {
+  const day = dayKey();
+  const all = S.tracks.filter(t => A.vecs.has(t.id));
+  const taste = all.filter(t => t.playCount > 0 || t.liked);
+  const base = taste.length >= 8 ? taste : all;
+  if (base.length < 8) return [];
+  const k = base.length >= 30 ? 3 : base.length >= 16 ? 2 : 1;
+  const groups = clusterTracks(base.map(t => [t.id, A.vecs.get(t.id)]), k, seededRng('mix|' + base.length));
+  return groups.filter(g => g.length >= 3).map((g, i) => {
+    const rng = seededRng(day + ':mix' + i), inG = new Set(g);
+    const members = g.map(id => S.byId.get(id)).sort((a, b) => tasteWeight(b) - tasteWeight(a) || (a.id < b.id ? -1 : 1)).slice(0, 15).map(t => t.id);
+    const c = centroid(g.map(id => [A.vecs.get(id), 1]));
+    const more = [...A.vecs].filter(([id]) => !inG.has(id)).map(([id, v]) => [featSim(c, v) + rng() * 0.15, id])
+      .sort((a, b) => b[0] - a[0]).slice(0, Math.max(0, 25 - members.length)).map(x => x[1]);
+    return seededShuffle(members.concat(more), rng);
+  }).filter(ids => ids.length >= 8);
+}
+function profileOf(A, tracks) {
+  return centroid(tracks.filter(t => A.vecs.has(t.id)).map(t => [A.vecs.get(t.id), 1 + tasteWeight(t)]));
+}
+function rediscover(A) {
+  const played = S.tracks.filter(t => t.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed);
+  if (played.length < 5) return [];
+  const prof = profileOf(A, played.slice(0, 30)), rng = seededRng(dayKey() + ':discover'), cut = Date.now() - 21 * DAY;
+  const c = S.tracks.filter(t => !t.playCount || (t.lastPlayed || 0) < cut)
+    .map(t => [(prof && A.vecs.has(t.id) ? featSim(prof, A.vecs.get(t.id)) : 0.45) + (t.liked ? 0.1 : 0) + rng() * 0.2, t.id])
+    .sort((a, b) => b[0] - a[0]).slice(0, 25).map(x => x[1]);
+  return c.length >= 5 ? c : [];
+}
+function todayPicks(A) {
+  if (S.tracks.length < 6) return [];
+  const rng = seededRng(dayKey() + ':today'), now = Date.now();
+  const fav = S.tracks.filter(t => (t.playCount > 0 || t.liked) && now - (t.lastPlayed || 0) > 20 * 3600000)
+    .map(t => [tasteWeight(t) + rng(), t]).sort((a, b) => b[0] - a[0]).slice(0, 8).map(x => x[1]);
+  const prof = profileOf(A, fav.length ? fav : S.tracks.filter(t => t.playCount > 0 || t.liked));
+  const favIds = new Set(fav.map(t => t.id));
+  const fresh = S.tracks.filter(t => !favIds.has(t.id))
+    .map(t => [(prof && A.vecs.has(t.id) ? featSim(prof, A.vecs.get(t.id)) : 0.5) + 0.5 / (1 + (t.playCount || 0)) + rng() * 0.6, t.id])
+    .sort((a, b) => b[0] - a[0]).slice(0, 25 - fav.length).map(x => x[1]);
+  return seededShuffle(fav.map(t => t.id).concat(fresh), rng);
+}
+function trackRadio(A, id) {
+  const t = S.byId.get(id); if (!t) return [];
+  const sv = A.vecs.get(id), rng = seededRng(dayKey() + ':radio:' + id), g = sv ? sv.genre : norm(t.genre || '');
+  const rest = S.tracks.filter(o => o.id !== id).map(o => {
+    const v = A.vecs.get(o.id);
+    return [(sv && v ? featSim(sv, v) : 0.4) * 0.55 + (sameArtist(t, o) ? 0.25 : 0) + (g && norm(o.genre || '') === g ? 0.1 : 0)
+      + (t.album && o.album === t.album ? 0.05 : 0) + rng() * 0.12, o.id];
+  }).sort((a, b) => b[0] - a[0]).slice(0, 29).map(x => x[1]);
+  return [id, ...rest];
+}
+function artistRadio(A, name) {
+  const a = findArtist(name); if (!a.ids.length) return [];
+  const rng = seededRng(dayKey() + ':aradio:' + a.key), own = new Set(a.ids);
+  const c = centroid(a.ids.filter(id => A.vecs.has(id)).map(id => [A.vecs.get(id), 1]));
+  const genres = new Set(a.ids.map(id => norm((S.byId.get(id) || {}).genre || '')).filter(Boolean));
+  const mine = seededShuffle(a.ids, rng).slice(0, 12);
+  const others = S.tracks.filter(o => !own.has(o.id)).map(o => [(c && A.vecs.has(o.id) ? featSim(c, A.vecs.get(o.id)) : 0.4) * 0.7
+      + (genres.has(norm(o.genre || '')) ? 0.15 : 0) + rng() * 0.15, o.id]).sort((x, y) => y[0] - x[0]).slice(0, 30 - mine.length).map(x => x[1]);
+  const out = [];                                           // xen kẽ: bài của nghệ sĩ, rồi 1–2 bài giống
+  while (mine.length || others.length) { if (mine.length) out.push(mine.shift()); for (let j = 0; j < 2 && others.length; j++) out.push(others.shift()); }
+  return out;
+}
+/* Một "trạm": { id, title, sub, ids, icon, c (2 màu), short (nhãn trên ảnh), kind }. id dạng:
+   mood:<tâm trạng> · today · mix:<1-3> · discover · radio:<mã bài> · aradio:<tên nghệ sĩ> */
+function station(id) {
+  const A = autoData();
+  if (A.lists.has(id)) return A.lists.get(id);
+  const k = id.indexOf(':'), kind = k < 0 ? id : id.slice(0, k), arg = k < 0 ? '' : id.slice(k + 1);
+  let st = null;
+  if (kind === 'mood') {
+    const m = MOODS.find(x => x.id === arg);
+    if (m) st = { title: m.name, sub: m.desc, ids: buildMood(m, A.vecs, dayKey()), icon: m.icon, c: m.c, short: m.name, kind };
+  } else if (kind === 'today') {
+    st = { title: 'Gợi ý hôm nay', sub: 'Bài bạn thích và vài bài nên nghe lại, đổi mỗi ngày', ids: todayPicks(A), icon: 'spark', c: ['#e8590c', '#fcc419'], short: 'Hôm nay', kind };
+  } else if (kind === 'mix') {
+    const ids = dailyMixes(A)[+arg - 1];
+    const c = [['#5f3dc4', '#b197fc'], ['#087f5b', '#63e6be'], ['#c92a2a', '#ffa8a8']][(+arg - 1) % 3];
+    if (ids) st = { title: 'Mix hằng ngày ' + arg, sub: artistLine(ids), ids, icon: 'note', c, short: 'Mix ' + arg, kind };
+  } else if (kind === 'discover') {
+    st = { title: 'Khám phá lại', sub: 'Bài lâu rồi chưa nghe, hợp với gu gần đây của bạn', ids: rediscover(A), icon: 'compass', c: ['#0b7285', '#66d9e8'], short: 'Khám phá', kind };
+  } else if (kind === 'radio') {
+    const t = S.byId.get(arg);
+    if (t) st = { title: 'Radio: ' + t.title, sub: 'Bài nghe giống “' + t.title + '”', ids: trackRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
+  } else if (kind === 'aradio') {
+    const a = findArtist(arg);
+    if (a.ids.length) st = { title: 'Radio ' + a.name, sub: a.name + ' và các bài nghe giống', ids: artistRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
+  }
+  if (st) { st.id = id; A.lists.set(id, st); }
+  return st;
+}
+function stationCover(st, size = '') {
+  if (st.kind === 'mood') return `<div class="cover ${size} st" style="background:linear-gradient(135deg,${st.c[0]},${st.c[1]})">${ic(st.icon)}<b>${esc(st.short)}</b></div>`;
+  const ids = st.kind === 'radio' ? [st.ids[0]] : st.ids;
+  return `<div class="stc ${size}">${st.kind === 'radio' ? coverHTML(S.byId.get(ids[0]), size) : mosaicHTML(ids, size, st.icon, st.title)}<span class="stl" style="background:${st.c[0]}">${ic(st.icon, 'xs')} ${esc(st.short)}</span></div>`;
+}
+function stationCard(st, title) {
+  return `<button class="card" data-go="station:${esc(st.id)}">${stationCover(st, 'md')}<div class="t">${esc(title || st.title)}</div><div class="s">${esc(title ? st.title : st.sub)}</div></button>`;
+}
+function autoSections() {
+  const A = autoData(), cards = [];
+  const hour = moodForHour(new Date().getHours()), hm = station('mood:' + hour.id);
+  if (hm && hm.ids.length) cards.push(stationCard(hm, hour.title));
+  for (const id of ['today', 'mix:1', 'mix:2', 'mix:3', 'discover']) { const st = station(id); if (st && st.ids.length) cards.push(stationCard(st)); }
+  let h = cards.length ? `<h2>Dành cho bạn</h2><div class="hscroll">${cards.join('')}</div>` : '';
+  const moods = MOODS.map(m => station('mood:' + m.id)).filter(st => st && st.ids.length);
+  if (moods.length) h += `<h2>Theo tâm trạng</h2><div class="hscroll">${moods.map(st => stationCard(st)).join('')}</div>`;
+  const cloud = S.tracks.filter(t => t.cloud), todo = cloud.filter(t => !A.vecs.has(t.id)).length;
+  if (cloud.length && todo > cloud.length / 2) h += `<p class="muted hint">${ic('info', 'xs')} ${A.vecs.size
+    ? `Đã phân tích ${cloud.length - todo}/${cloud.length} bài từ máy tính. Chạy <b>them_nhac.bat</b> để phân tích các bài còn lại cho playlist theo tâm trạng.`
+    : 'Playlist theo tâm trạng (Chill, Chạy bộ, Chơi game…) cần phân tích nhạc: chạy lại <b>supabase/setup.sql</b>, rồi chạy <b>them_nhac.bat</b> trên máy tính.'}</p>`;
+  return h;
+}
+function stationMenu(st) {
+  sheet([{ label: 'Lưu thành playlist', icon: 'plus', fn: () => createPlaylist(st.ids) },
+    { label: 'Thêm vào danh sách chờ', icon: 'addq', fn: () => addToQueue(st.ids) }],
+    `<div class="sh">${stationCover(st, 'sm')}<div class="meta"><div class="t">${esc(st.title)}</div><div class="s">${st.ids.length} bài</div></div></div>`);
+}
+
 /* ---------------- tự động phát bài tương tự ----------------
    Hết danh sách chờ (và không bật lặp lại) thì phát tiếp các bài giống những bài vừa nghe, như Spotify: cùng nghệ sĩ
    trước, rồi cùng album, bài bạn đã thích / nghe nhiều, kèm chút ngẫu nhiên để mỗi lần một khác. Không lặp lại các bài
@@ -849,9 +998,12 @@ function similarTracks(n = 10) {
     const last = new Set(S.queue.slice(Math.max(0, S.qi - 2), S.qi + 1));
     pool = S.tracks.filter(t => !last.has(t.id) && can(t));
   }
+  const A = autoData();                                      // nghe giống (nhịp, độ sôi động…) các bài vừa nghe
+  const pv = centroid(recent.filter(t => A.vecs.has(t.id)).map((t, k) => [A.vecs.get(t.id), 1 + k / recent.length]));
   const score = t => {
     let a = 0; for (const n of artistsOf(t)) a = Math.max(a, wt.get(akey(n)) || 0);
-    return a * 5 + (t.album && albums.has(norm(t.album)) ? 1 : 0) + (t.liked ? 1 : 0) + Math.log1p(t.playCount || 0) * 0.4 + Math.random() * 1.5;
+    return a * 5 + (t.album && albums.has(norm(t.album)) ? 1 : 0) + (t.liked ? 1 : 0) + Math.log1p(t.playCount || 0) * 0.4 + Math.random() * 1.5
+      + (pv && A.vecs.has(t.id) ? featSim(pv, A.vecs.get(t.id)) * 2.5 : 0);
   };
   return pool.map(t => [score(t), t.id]).sort((x, y) => y[0] - x[0]).slice(0, n).map(x => x[1]);
 }
@@ -1664,11 +1816,18 @@ async function syncCloud({ quiet = false } = {}) {
           track: r.track_no || 0, duration: r.duration || 0, size: r.size || 0 };
         const cloud = { audio: r.audio_path, cover: r.cover_path || null, sha: r.sha256, mime: r.mime };
         const liked = likes && !!r.liked, likedAt = liked ? Date.parse(r.liked_at) || 0 : 0;
+        // Thể loại + đặc điểm âm thanh (cho playlist theo tâm trạng); dữ liệu lạ thì coi như chưa phân tích.
+        const mood = Cloud.features.mood ? { genre: typeof r.genre === 'string' ? r.genre.slice(0, 100) : '', feat: cleanFeatures(r.features) } : null;
         let t = S.byId.get(r.id);
         if (!t) {
-          t = { id: r.id, ...meta, addedAt: Date.parse(r.created_at) || Date.now(), playCount: 0, lastPlayed: 0, liked, likedAt, cloud };
+          t = { id: r.id, ...meta, addedAt: Date.parse(r.created_at) || Date.now(), playCount: 0, lastPlayed: 0, liked, likedAt, cloud,
+            genre: mood ? mood.genre : '', feat: mood ? mood.feat : null };
           await saveTrack(t); addTrackToState(t); res.added++;
         } else {
+          if (mood && ((t.genre || '') !== mood.genre || JSON.stringify(t.feat || null) !== JSON.stringify(mood.feat))) {
+            if (!t.feat && mood.feat) res.analyzed = (res.analyzed || 0) + 1;
+            t.genre = mood.genre; t.feat = mood.feat; await saveTrack(t);
+          }
           // Thích / bỏ thích ở máy khác. Máy này có thay đổi chưa gửi được thì giữ của máy này.
           if (likes && !t.likeDirty && (!!t.liked !== liked || (t.likedAt || 0) !== likedAt)) {
             t.liked = liked; t.likedAt = likedAt; await saveTrack(t); res.liked = (res.liked || 0) + 1;
@@ -1695,7 +1854,8 @@ async function syncCloud({ quiet = false } = {}) {
       await syncProfile();
       lastSync = Date.now(); localStorage.setItem('gd_lastSync', String(lastSync));
       const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`,
-        res.playlists && 'playlist', res.liked && 'bài đã thích', res.artistCovers && 'ảnh nghệ sĩ'].filter(Boolean);
+        res.playlists && 'playlist', res.liked && 'bài đã thích', res.artistCovers && 'ảnh nghệ sĩ',
+        res.analyzed && `phân loại ${res.analyzed} bài theo tâm trạng`].filter(Boolean);
       if (parts.length) toast('Đã đồng bộ: ' + parts.join(', '), 3000);
       else if (!quiet) toast('Thư viện đã mới nhất');
       return res;
@@ -1874,6 +2034,7 @@ function homeSections() {
     `<button class="tile" data-go="liked"><div class="cover" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><span>Bài hát đã thích</span></button>`]
     .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${esc(p.id)}">${playlistCover(p)}<span>${esc(p.name)}</span></button>`));
   html += `<div class="tiles">${tiles.join('')}</div>`;
+  html += autoSections();
   const ap = artistPlaylists().slice(0, 12);
   if (ap.length) html += `<h2>Playlist nghệ sĩ</h2><div class="hscroll">${ap.map(a => artistCard(a)).join('')}</div>`;
   const recent = S.tracks.filter(t => t.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 12);
@@ -2044,6 +2205,12 @@ function vDetail(r) {
       { menu: 'arMenu', sub: t => akey(t.artist) === a.key ? t.album || t.artist : t.artist,
         tint: tintKey(['cu:ar:' + a.key, 'ar:' + a.key], newestFirst(a.ids)) });
   }
+  if (r.v === 'station') {
+    const st = station(r.a); if (!st) { S.stack.pop(); return vMain(); }
+    const tr = st.ids.map(id => S.byId.get(id)).filter(Boolean);
+    return detail(st.title, [st.sub, tr.length + ' bài', totalTime(tr)].filter(Boolean).join(' · '), stationCover(st, 'lg'), tr,
+      { menu: 'stMenu', color: st.c[0], emptyMsg: 'Chưa đủ bài để tạo danh sách này.' });
+  }
   if (r.v === 'album') {
     const tr = S.tracks.filter(t => t.album === r.a).sort((a, b) => (a.track || 999) - (b.track || 999) || byTitle(a, b));
     return detail(r.a, `Album · ${tr[0] ? tr[0].artist : ''} · ${tr.length} bài`, groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr,
@@ -2169,6 +2336,7 @@ function doAct(a) {
   else if (a === 'newPlaylist') createPlaylist();
   else if (a === 'plMenu') { const p = S.playlists.find(x => x.id === route().a); if (p) playlistMenu(p); }
   else if (a === 'arMenu') artistMenu(findArtist(route().a));
+  else if (a === 'stMenu') { const st = station(route().a); if (st) stationMenu(st); }
   else if (a === 'plEdit') go({ v: 'plEdit', a: route().a });
   else if (a === 'plRename') { const p = S.playlists.find(x => x.id === route().a); if (p) renamePlaylist(p); }
   else if (a === 'select') enterSelect();

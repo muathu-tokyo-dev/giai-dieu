@@ -131,7 +131,8 @@ class Lookup:
         q = urllib.parse.urlencode({'term': term, 'media': 'music', 'entity': 'song', 'limit': 15, 'country': country})
         j = self.get_json('https://itunes.apple.com/search?' + q)
         return [{'title': x.get('trackName', ''), 'artist': x.get('artistName', ''), 'album': x.get('collectionName', ''),
-                 'art': (x.get('artworkUrl100') or '').replace('100x100bb', '1000x1000bb') or None, 'src': 'iTunes'}
+                 'art': (x.get('artworkUrl100') or '').replace('100x100bb', '1000x1000bb') or None, 'src': 'iTunes',
+                 'genre': x.get('primaryGenreName') or ''}
                 for x in j.get('results', []) if x.get('kind', 'song') == 'song']
 
     def deezer(self, term):
@@ -179,14 +180,16 @@ class Lookup:
                 s, c = max(g, key=lambda x: (x[1]['src'] == 'iTunes', x[0]))
                 opts.append(f"{c['artist']} – {c['title']}" + (f" ({clean_album(c['album'])})" if c['album'] else ''))
                 choices.append({'artist': c['artist'], 'title': c['title'], 'album': clean_album(c['album']),
-                                'art': c['art'] or next((x['art'] for _, x in g if x['art']), None), 'src': c['src']})
+                                'art': c['art'] or next((x['art'] for _, x in g if x['art']), None), 'src': c['src'],
+                                'genre': c.get('genre') or next((x.get('genre') for _, x in g if x.get('genre')), '')})
             return {'status': 'ambiguous', 'options': opts[:4], 'choices': choices}
         top = groups[win]
         # Đại diện: ưu tiên iTunes (giữ đúng dấu, ghi đủ nghệ sĩ), rồi bài khớp tên nhất.
         best = max(top, key=lambda x: (x[1]['src'] == 'iTunes', x[0]))[1]
         art = best['art'] or next((c['art'] for _, c in top if c['art']), None)
+        genre = best.get('genre') or next((c.get('genre') for _, c in top if c.get('genre')), '')   # thể loại (iTunes)
         return {'status': 'ok', 'artist': best['artist'], 'album': clean_album(best['album']), 'art': art,
-                'src': best['src'], 'matched': best['title']}
+                'src': best['src'], 'matched': best['title'], 'genre': genre}
 
     def find(self, title, artist=None):
         """Tra một bài trên cả iTunes và Deezer. Trả về dict: status = ok | ambiguous | none

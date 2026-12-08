@@ -174,3 +174,55 @@ test('pickColor / uiColor: màu chủ đạo của ảnh bìa, hợp nền tối
   eq(uiColor([128, 128, 128], 0.3), '#4d4d4d', 'màu xám giữ là xám');
   eq(uiColor([300, -5, 0], 0.5).length, 7, 'giá trị ngoài khoảng');
 });
+
+/* ---------- playlist tự động ---------- */
+const FT = (bpm, beat, db, flux, bright, dyn) => ({ bpm, beat, db, flux, bright, dyn });
+const LOUD = FT(128, 0.7, -6, 185, 1600, 6), SOFT = FT(80, 0.2, -16, 120, 900, 16);
+test('cleanFeatures: chỉ nhận số hợp lệ; thiếu / lạ thì coi như chưa phân tích', () => {
+  eq(JSON.stringify(cleanFeatures({ v: 1, ...LOUD, extra: 'x' })), JSON.stringify(LOUD), 'bỏ trường thừa');
+  eq(cleanFeatures({ v: 1 }), null, 'bài không phân tích được');
+  eq(cleanFeatures({ ...LOUD, bpm: '128' }), null); eq(cleanFeatures({ ...LOUD, bpm: Infinity }), null);
+  eq(cleanFeatures({ ...LOUD, beat: 7 }), null); eq(cleanFeatures(null), null); eq(cleanFeatures('x'), null);
+});
+test('moodVectors + MOODS: bài sôi động vào Động lực / Tiệc, bài nhẹ vào Chill / Đêm khuya; chạy bộ theo nhịp', () => {
+  const tracks = [];
+  for (let i = 0; i < 10; i++) tracks.push({ id: 'to' + i, feat: { ...LOUD, db: -6 - i * 0.1 }, genre: 'Dance' });
+  for (let i = 0; i < 10; i++) tracks.push({ id: 'nhe' + i, feat: { ...SOFT, db: -16 - i * 0.1 }, genre: 'R&B/Soul' });
+  for (let i = 0; i < 6; i++) tracks.push({ id: 'chay' + i, feat: FT(84 + i, 0.6, -7, 175, 1400, 8), genre: 'Electronic' });   // nửa nhịp ~170
+  tracks.push({ id: 'chua', feat: null });
+  const V = moodVectors(tracks);
+  eq(V.size, 26, 'bài chưa phân tích không có vector'); ok(!V.has('chua'));
+  const v = V.get('to0'); ok(v.E > 0.7 && v.B > 0.6, JSON.stringify(v)); ok(V.get('nhe0').E < 0.3);
+  eq(V.get('nhe0').genre, 'r&b/soul');
+  const M = id => MOODS.find(m => m.id === id);
+  const chill = buildMood(M('chill'), V, 'd1'), mot = buildMood(M('motivation'), V, 'd1'), run = buildMood(M('running'), V, 'd1');
+  ok(chill.every(id => id.startsWith('nhe')), 'Chill: ' + chill);
+  ok(mot.length >= 8 && !mot.some(id => id.startsWith('nhe')), 'Động lực: ' + mot);
+  ok(run.length && run.every(id => id.startsWith('chay')), 'Chạy bộ (nhịp đôi 168–178): ' + run);
+  eq(buildMood(M('chill'), V, 'd1').join(), chill.join(), 'cùng ngày: cùng danh sách');
+  ok(buildMood(M('motivation'), V, 'd2').join() !== mot.join() || mot.length < 3, 'sang ngày khác: đổi thứ tự');
+  eq(buildMood(M('chill'), new Map([...V].slice(0, 3)), 'd1').length, 0, 'không đủ 5 bài thì không tạo');
+  for (const m of MOODS) ok(m.name && m.desc && m.icon && m.c.length === 2, m.id);
+});
+test('featSim / centroid / clusterTracks / seededRng / moodForHour', () => {
+  const a = { E: 0.8, B: 0.7, Br: 0.6, D: 0.2, bpm: 128 };
+  eq(featSim(a, a), 1);
+  ok(featSim(a, { ...a, bpm: 64 }) > 0.95, 'nửa nhịp coi như cùng nhịp');
+  ok(featSim(a, { E: 0.1, B: 0.1, Br: 0.2, D: 0.9, bpm: 80 }) < 0.2);
+  eq(featSim(a, undefined), 0.5, 'chưa phân tích: trung tính');
+  const c = centroid([[a, 1], [{ ...a, E: 0.4, bpm: 64 }, 1]]);
+  near(c.E, 0.6, 1e-9); near(c.bpm, 90.5, 0.1, 'trung bình nhân của nhịp');
+  eq(centroid([]), null);
+  const pts = [];
+  for (let i = 0; i < 8; i++) pts.push(['to' + i, { E: 0.85 + i * 0.01, B: 0.8, Br: 0.7, D: 0.2, bpm: 128 }]);
+  for (let i = 0; i < 6; i++) pts.push(['nhe' + i, { E: 0.15 + i * 0.01, B: 0.2, Br: 0.2, D: 0.8, bpm: 80 }]);
+  const g = clusterTracks(pts, 2, seededRng('x'));
+  eq(g.length, 2); ok(g[0].every(id => id.startsWith('to')) && g[1].every(id => id.startsWith('nhe')), JSON.stringify(g));
+  eq(JSON.stringify(clusterTracks(pts, 2, seededRng('x'))), JSON.stringify(g), 'cùng hạt giống: cùng nhóm');
+  const r1 = seededRng('a'), r2 = seededRng('a'), r3 = seededRng('b');
+  const s1 = [r1(), r1(), r1()], s2 = [r2(), r2(), r2()];
+  eq(s1.join(), s2.join()); ok(s1.every(x => x >= 0 && x < 1)); ok(r3() !== s1[0]);
+  eq(seededShuffle([1, 2, 3, 4, 5], seededRng('k')).sort().join(), '1,2,3,4,5');
+  eq(moodForHour(7).id, 'motivation'); eq(moodForHour(15).id, 'focus'); eq(moodForHour(20).id, 'chill'); eq(moodForHour(2).id, 'night');
+  eq(dayKey(new Date(2026, 11, 8, 23, 59)), '2026-12-8');
+});
