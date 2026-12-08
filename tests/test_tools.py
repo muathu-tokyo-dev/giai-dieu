@@ -1063,6 +1063,18 @@ class BaoMatTest(TempDir):
         self.assertNotRegex(html, r'\son[a-z]+=', 'không có thuộc tính onclick=… trong index.html')
         self.assertIn('name="referrer" content="no-referrer"', html)
 
+    def test_file_bat_va_python_chay_duoc_tren_windows(self):
+        # .bat xuống dòng kiểu Linux (LF): cmd đọc sai, chạy ra lệnh lạ ("'ww.python.org' is not recognized…")
+        for bat in ROOT.glob('*.bat'):
+            data = bat.read_bytes()
+            self.assertEqual(data.count(b'\n'), data.count(b'\r\n'), f'{bat.name} phải xuống dòng kiểu Windows (CRLF)')
+        self.assertIn('*.bat text eol=crlf', (ROOT / '.gitattributes').read_text(encoding='utf-8'))
+        import warnings
+        for py in list((ROOT / 'tools').glob('*.py')) + list((ROOT / 'tests').glob('*.py')):
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', SyntaxWarning)
+                compile(py.read_text(encoding='utf-8'), str(py), 'exec')     # ví dụ "\K" trong chuỗi: cảnh báo khi chạy
+
     def test_setup_sql(self):
         sql = (ROOT / 'supabase' / 'setup.sql').read_text(encoding='utf-8')
         for need in ('enable row level security', 'revoke all on public.tracks from anon',

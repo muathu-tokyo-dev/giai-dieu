@@ -16,7 +16,7 @@ Với mỗi file nhạc, script đọc tên bài / nghệ sĩ / album / thời l
     Bài đã tải lên từ trước mà chưa phân tích thì được phân tích bù (không tải lại file nhạc).
   - ảnh nghệ sĩ: với mỗi nghệ sĩ trong thư viện, tìm ảnh đại diện trên Deezer (chỉ gửi đi TÊN nghệ sĩ) và tải lên
     <mã tài khoản>/artists/… để app làm ảnh cho playlist của nghệ sĩ. Tắt bằng TRA_CUU=khong trong .env.
-    Muốn tự chọn ảnh: đặt ảnh đặt tên đúng bằng tên nghệ sĩ vào thư mục nhạc, ví dụ "music\Kirara Magic.jpg";
+    Muốn tự chọn ảnh: đặt ảnh có tên đúng bằng tên nghệ sĩ vào thư mục nhạc, ví dụ "music\\Kirara Magic.jpg";
     ảnh này luôn được dùng thay ảnh Deezer (đổi ảnh thì lần chạy sau tự thay trên Supabase).
 
 Đăng nhập bằng TÀI KHOẢN CỦA BẠN (email + mật khẩu), không dùng khóa bí mật, nên script chỉ đọc / ghi được

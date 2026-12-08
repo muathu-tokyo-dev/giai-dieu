@@ -1,0 +1,2 @@
+# File .bat phải xuống dòng kiểu Windows (CRLF), nếu không cmd đọc sai lệnh.
+*.bat text eol=crlf
