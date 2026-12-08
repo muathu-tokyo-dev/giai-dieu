@@ -210,15 +210,36 @@ const Cloud = (() => {
       return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(b, c => c.charCodeAt(0))) || null;
     } catch (e) { return null; }
   }
-  async function listArtistImages() {
+  async function listArtistFolder() {
     const uid = session && session.user && session.user.id;
-    if (!uid) return [];
-    const folder = `${uid}/artists/`, out = [], page = 1000;
+    if (!uid) return { folder: '', names: [] };
+    const folder = `${uid}/artists/`, names = [], page = 1000;
     for (let off = 0; ; off += page) {
       const batch = await call('POST', `/storage/v1/object/list/${cfg.bucket}`, { body: { prefix: folder, limit: page, offset: off } });
-      for (const o of batch || []) { const name = artistFromObject(o.name); if (name) out.push({ name, path: folder + o.name }); }
-      if (!batch || batch.length < page) return out;
+      for (const o of batch || []) if (o && typeof o.name === 'string') names.push(o.name);
+      if (!batch || batch.length < page) return { folder, names };
     }
+  }
+  async function listArtistImages() {
+    const { folder, names } = await listArtistFolder(), out = [];
+    for (const f of names) { const name = artistFromObject(f); if (name) out.push({ name, path: folder + f }); }
+    return out;
+  }
+  /* Ảnh playlist nghệ sĩ bạn tự chọn trong app: <tài khoản>/artists/<khóa nghệ sĩ dạng base64url>.<thời điểm>.cu.jpg
+     (4 phần, nên tools/tai_len.py và listArtistImages bỏ qua, không lẫn với ảnh Deezer). */
+  const b64url = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  function artistCoverPath(key) {
+    return `${session.user.id}/artists/${b64url(key)}.${Date.now()}.cu.jpg`;
+  }
+  async function listArtistCovers() {
+    const { folder, names } = await listArtistFolder(), out = [];
+    for (const f of names) {
+      const p = f.split('.');
+      if (p.length !== 4 || p[2] !== 'cu' || p[3] !== 'jpg' || !/^\d{1,16}$/.test(p[1])) continue;
+      const key = artistFromObject(p[0] + '.x.jpg');
+      if (key) out.push({ key, stamp: +p[1], path: folder + f });
+    }
+    return out;
   }
 
   // Link tạm (mặc định 1 giờ, hết hạn thì app tự chuyển sang bản tải về) để thẻ <audio> phát thẳng từ kho, không phải chờ tải cả bài.
@@ -270,7 +291,7 @@ const Cloud = (() => {
   }
 
   return {
-    init, safeConfig, login, logout, listTracks, updateTrack, deleteTrack, listArtistImages, artistFromObject, download, CloudError,
+    init, safeConfig, login, logout, listTracks, updateTrack, deleteTrack, listArtistImages, listArtistCovers, artistCoverPath, artistFromObject, download, CloudError,
     signUrl, upload, remove, getProfile, updateProfile, setLike, listPlaylists, savePlaylist, deletePlaylist, features,
     get ready() { return !!cfg; },
     get user() { return session && session.user; },

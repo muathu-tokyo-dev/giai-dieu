@@ -10,6 +10,7 @@ Với mỗi file MP3 / M4A trong thư mục nhạc:
       2. ảnh dùng chung cho cả thư mục: cover.jpg / folder.jpg / album.jpg / front.jpg (tiện cho một album);
       3. ảnh có sẵn bên trong file nhạc;
       4. tự tải ảnh 1000x1000 từ iTunes / Deezer, LƯU THÀNH "<tên bài>.jpg" cạnh file nhạc để bạn xem / thay.
+    Ảnh đặt tên đúng bằng tên nghệ sĩ (ví dụ "Kirara Magic.jpg") là ảnh cho playlist của nghệ sĩ đó (tai_len.py tải lên).
   - Kết quả tra cứu được ghi nhớ trong "tra-cuu.json" ở thư mục nhạc: lần sau không tra lại. Muốn sửa nghệ sĩ:
     đổi tên file thành "Nghệ sĩ - Tên bài" (luôn được ưu tiên), hoặc sửa trực tiếp trong tra-cuu.json.
   - M4A dạng phát trực tuyến (DASH, thường gặp khi tải từ YouTube / Google) được đóng gói lại thành M4A thường
@@ -260,6 +261,7 @@ def main(argv=None, lookup=None):
     done, no_art, no_artist, bad_img, big_img, errors, remuxed = [], [], [], [], [], [], []
     found, ambiguous, not_found, art_saved, lookup_errors = [], [], [], [], []
     used_images = set()
+    artist_keys = set()                                  # ảnh tên đúng bằng tên nghệ sĩ = ảnh nghệ sĩ (tai_len.py dùng)
 
     # ---- Bước 1: đọc thông tin, tìm ảnh, tra cứu (chưa ghi file nào) ----
     plan = []
@@ -390,6 +392,9 @@ def main(argv=None, lookup=None):
         if dash:
             remuxed.append(rel)
         done.append(rel)
+        for n in [artist or existing['artist']] + tra_cuu.split_artists(artist or existing['artist'] or ''):
+            if n:
+                artist_keys.add(key(n))
         if not (artist or existing['artist']):
             no_artist.append(rel)
         if not has_art:
@@ -399,7 +404,12 @@ def main(argv=None, lookup=None):
         cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1, sort_keys=True), encoding='utf-8')
 
     folder_imgs = {p for ps in folder.values() for p in ps}
-    unused = sorted(p.relative_to(src) for ps in exact.values() for p in ps if p not in used_images and p not in folder_imgs)
+    unused, artist_imgs = [], []
+    for ps in exact.values():
+        for p in ps:
+            if p not in used_images and p not in folder_imgs:
+                (artist_imgs if key(p.stem) in artist_keys else unused).append(p.relative_to(src))
+    unused.sort(); artist_imgs.sort()
 
     lines = [f'Thư mục nhạc: {src}', f'Thư mục kết quả: {dst}' + ('  (chạy thử, không ghi file)' if args.dry_run else ''), '',
              f'Đã xử lý {len(done)}/{len(music)} file nhạc (MP3, M4A), {len(done) - len(no_art)} bài có ảnh bìa.']
@@ -424,6 +434,7 @@ def main(argv=None, lookup=None):
     section('Bài chưa có nghệ sĩ', no_artist)
     section('Ảnh hỏng hoặc không phải JPG/PNG thật (đã bỏ qua)', bad_img)
     section('Ảnh lớn hơn 1 MB (nên thu nhỏ còn khoảng 600x600 cho nhẹ)', big_img, lambda x: f'{x[0]}  ({x[1] / 1048576:.1f} MB)')
+    section('Ảnh nghệ sĩ (tai_len.py dùng làm ảnh playlist nghệ sĩ, thay ảnh trên Deezer)', artist_imgs)
     section('Ảnh không khớp tên bài nào (có thể gõ sai tên?)', unused)
     section('Lỗi, KHÔNG tạo được file kết quả', errors, lambda x: f'{x[0]}: {x[1]}')
     if not music:

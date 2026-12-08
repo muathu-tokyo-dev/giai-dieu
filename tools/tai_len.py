@@ -13,6 +13,8 @@ Với mỗi file nhạc, script đọc tên bài / nghệ sĩ / album / thời l
     thêm --prune để xóa luôn trên Supabase (script sẽ hỏi lại trước khi xóa).
   - ảnh nghệ sĩ: với mỗi nghệ sĩ trong thư viện, tìm ảnh đại diện trên Deezer (chỉ gửi đi TÊN nghệ sĩ) và tải lên
     <mã tài khoản>/artists/… để app làm ảnh cho playlist của nghệ sĩ. Tắt bằng TRA_CUU=khong trong .env.
+    Muốn tự chọn ảnh: đặt ảnh đặt tên đúng bằng tên nghệ sĩ vào thư mục nhạc, ví dụ "music\Kirara Magic.jpg";
+    ảnh này luôn được dùng thay ảnh Deezer (đổi ảnh thì lần chạy sau tự thay trên Supabase).
 
 Đăng nhập bằng TÀI KHOẢN CỦA BẠN (email + mật khẩu), không dùng khóa bí mật, nên script chỉ đọc / ghi được
 nhạc của chính bạn. Email và mật khẩu đặt trong file .env (đã nằm trong .gitignore):
@@ -175,21 +177,62 @@ def artist_from_object(fname):
         return None
 
 
-def sync_artist_images(sb, artists, lookup, dry_run):
+ARTIST_IMAGE_EXTS = ('.jpg', '.jpeg', '.png')
+
+
+def local_artist_images(folders, artists):
+    """Ảnh nghệ sĩ bạn tự đặt: file ảnh tên đúng bằng tên nghệ sĩ (không phân biệt hoa thường), ví dụ
+    "Kirara Magic.jpg", nằm trong thư mục nhạc hoặc thư mục đã xử lý. Trả về {tên viết thường: đường dẫn}."""
+    names = set()
+    for a in artists:
+        names.add(a.lower())
+        names.update(p.lower() for p in tra_cuu.split_artists(a))
+    found = {}
+    for folder in folders:
+        if not folder or not Path(folder).is_dir():
+            continue
+        for p in sorted(Path(folder).rglob('*')):
+            k = unicodedata.normalize('NFC', p.stem).strip().lower()
+            if p.is_file() and p.suffix.lower() in ARTIST_IMAGE_EXTS and k in names:
+                found.setdefault(k, p)
+    return found
+
+
+def sync_artist_images(sb, artists, lookup, dry_run, local=None):
     """Bảo đảm mỗi nghệ sĩ trong thư viện có ảnh trên kho (nếu tìm được), xóa ảnh của nghệ sĩ không còn bài nào.
+    local: ảnh bạn tự đặt (local_artist_images), luôn được ưu tiên hơn ảnh Deezer.
     artists: tên nghệ sĩ của từng bài, ví dụ 'Sān-Z & HOYO-MiX'. Tên ghép được tách thành từng người, TRỪ KHI chính
     tên ghép là một nghệ sĩ (ví dụ nhóm 'Earth, Wind & Fire'): app.js tách theo đúng quy tắc này.
-    Trả về (đã thêm, không tìm thấy, lỗi, số chưa có ảnh khi chạy thử)."""
+    Trả về (đã thêm, không tìm thấy, lỗi, số chưa có ảnh khi chạy thử, ảnh tự đặt đã dùng)."""
+    local = local or {}
     folder = f'{sb.uid}/artists/'
     existing = {}
     for f in sb.list_objects(folder):
         n = artist_from_object(f)
         if n:
             existing.setdefault(n.lower(), []).append(folder + f)
-    keep, tried, added, missing, errors, pending = set(), {}, [], [], [], set()
+    keep, tried, added, missing, errors, pending, own = set(), {}, [], [], [], set(), []
 
     def ensure(name, report=True):
         k = name.lower()
+        if k in local and k not in tried:
+            tried[k] = True
+            try:
+                img = make_cover(local[k].read_bytes())
+                path = artist_object(sb.uid, name, hashlib.sha256(img).hexdigest())
+                if path not in existing.get(k, []):
+                    if not dry_run:
+                        sb.upload(path, img, 'image/jpeg')
+                    own.append(f'{name}  ({local[k].name})')
+                existing[k] = [path] + [x for x in existing.get(k, []) if x != path]
+                keep.add(k)
+                return True
+            except (OSError, ValueError) as e:
+                errors.append((name, f'không đọc được ảnh {local[k].name}: {e}'))
+                tried.pop(k)
+            except ApiError as e:
+                errors.append((name, f'không tải lên được: {e}'))
+                return False
         if k in existing:
             keep.add(k); return True
         if k in tried:
@@ -226,7 +269,7 @@ def sync_artist_images(sb, artists, lookup, dry_run):
     stale += [p for k, ps in existing.items() if k in keep for p in ps[1:]]   # ảnh cũ bị trùng
     if stale and not dry_run:
         sb.remove(stale)
-    return added, sorted(set(missing)), errors, len(pending)
+    return added, sorted(set(missing)), errors, len(pending), own
 
 
 def sha256(path):
@@ -441,10 +484,12 @@ def main(argv=None, lookup=None):
     online = lookup_enabled(args.env_file)
     lookup = lookup or (tra_cuu.Lookup() if online else None)
     try:
-        art_added, art_missing, art_errors, art_pending = sync_artist_images(
-            sb, [a for a in artist_of.values() if a], lookup if online else None, args.dry_run)
+        names = [a for a in artist_of.values() if a]
+        own = local_artist_images([cau_hinh.music_dir(args.env_file), folder], names)
+        art_added, art_missing, art_errors, art_pending, art_own = sync_artist_images(
+            sb, names, lookup if online else None, args.dry_run, own)
     except ApiError as e:
-        art_added, art_missing, art_errors, art_pending = [], [], [('(danh sách ảnh nghệ sĩ)', str(e))], 0
+        art_added, art_missing, art_errors, art_pending, art_own = [], [], [('(danh sách ảnh nghệ sĩ)', str(e))], 0, []
     if not args.dry_run:
         save_library_artists(args.env_file, list(artist_of.values()))
 
@@ -466,6 +511,7 @@ def main(argv=None, lookup=None):
     section('M4A dạng DASH, iPhone không phát được (bỏ qua). Chạy them_nhac.bat hoặc py tools/gan_anh_bia.py '
             'để đóng gói lại thành M4A thường rồi tải lên', dash)
     section('File lớn hơn 50 MB, gói Free không nhận (bỏ qua)', too_big, lambda x: f'{x[0]}  ({mb(x[1])})')
+    section('Ảnh nghệ sĩ bạn tự đặt' + (' (sẽ tải lên)' if args.dry_run else ' (đã tải lên)'), art_own)
     section('Đã thêm ảnh nghệ sĩ (lấy từ Deezer)', art_added)
     section('Không tìm thấy ảnh nghệ sĩ (app sẽ dùng ảnh bìa các bài của họ)', art_missing)
     section('Không lấy được ảnh nghệ sĩ (mất mạng?), lần chạy sau sẽ thử lại', art_errors, lambda x: f'{x[0]}: {x[1]}')

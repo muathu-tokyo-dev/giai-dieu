@@ -155,6 +155,16 @@ class GanAnhBiaTest(TempDir):
         self.assertIn('Bài thiếu ảnh bìa (2)', out)
         self.assertIn('Ảnh không khớp tên bài nào (có thể gõ sai tên?) (1):\n  - Bai 1.jpg', out)
 
+    def test_anh_ten_nghe_si_la_anh_nghe_si(self):
+        m = self.tmp / 'music'; m.mkdir()
+        (m / 'Kirara Magic - Fly.mp3').write_bytes(mp3_bytes())
+        (m / 'Kirara Magic & Yirokos - Artemis.mp3').write_bytes(mp3_bytes())
+        (m / 'kirara magic.jpg').write_bytes(image()); (m / 'Yirokos.jpg').write_bytes(image())
+        code, out = run(gan_anh_bia.main, ['--input', str(m), '--output', str(self.tmp / 'lib'), '--khong-tra-cuu'])
+        self.assertIn('Ảnh nghệ sĩ (tai_len.py dùng làm ảnh playlist nghệ sĩ, thay ảnh trên Deezer) (2)', out)
+        self.assertNotIn('Ảnh không khớp tên bài nào', out)
+        self.assertIn('Bài thiếu ảnh bìa (2)', out, 'ảnh nghệ sĩ không phải ảnh bìa của bài')
+
     def test_m4a_dash_duoc_dong_goi_lai_giu_nguyen_am_thanh(self):
         m = self.tmp / 'music'; m.mkdir()
         dash_m4a(m / 'Tải từ YouTube.m4a', title='Bài DASH')
@@ -196,7 +206,9 @@ class TaiLenBase(TempDir):
         self.cfg = self.tmp / 'config.json'
         self.cfg.write_text(json.dumps({'url': self.fake.url, 'publishableKey': KEY, 'bucket': 'library'}), encoding='utf-8')
         self.env = self.tmp / '.env'
-        self.env.write_text(f'SUPABASE_EMAIL={self.EMAIL}\nSUPABASE_PASSWORD="{self.PASSWORD}"\n', encoding='utf-8')
+        self.src = self.tmp / 'music'                                  # thư mục nhạc gốc (ảnh nghệ sĩ tự đặt)
+        self.src.mkdir(exist_ok=True)
+        self.env.write_text(f'SUPABASE_EMAIL={self.EMAIL}\nSUPABASE_PASSWORD="{self.PASSWORD}"\nMUSIC_DIR={self.src}\n', encoding='utf-8')
         patcher = mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith('SUPABASE_')}, clear=True)
         patcher.start(); self.addCleanup(patcher.stop)
 
@@ -441,6 +453,34 @@ class AnhNgheSiTest(TaiLenBase):
         self.assertEqual(len(self.storage_posts()), n, 'không được tải lại ảnh nghệ sĩ đã có')
         self.assertNotIn('Đã thêm ảnh nghệ sĩ', out)
         self.assertFalse(any('Sơn' in urllib.parse.unquote(c) for c in self.web.calls[calls:]), 'nghệ sĩ đã có ảnh thì không tra lại')
+
+    def test_anh_nghe_si_tu_dat_trong_thu_muc_nhac(self):
+        own = Image.new('RGB', (800, 800), (200, 30, 30)); buf = io.BytesIO(); own.save(buf, 'JPEG')
+        (self.src / 'hoyo-mix.jpg').write_bytes(buf.getvalue())            # không phân biệt hoa thường
+        (self.src / 'Người Lạ.jpg').write_bytes(buf.getvalue())            # không phải nghệ sĩ trong thư viện: bỏ qua
+        code, out = self.upload('--dry-run')
+        self.assertEqual(self.artist_objects(), {}, 'chạy thử không được tải gì lên')
+        self.assertIn('Ảnh nghệ sĩ bạn tự đặt (sẽ tải lên) (1):\n  - HOYO-MiX  (hoyo-mix.jpg)', out)
+        code, out = self.upload()
+        self.assertEqual(code, 0, out)
+        objs = self.artist_objects()
+        self.assertNotIn('Người Lạ', objs)
+        px = Image.open(io.BytesIO(objs['HOYO-MiX'][1])).convert('RGB').getpixel((300, 300))
+        self.assertTrue(px[0] > 150 and px[1] < 80, f'phải dùng ảnh tự đặt, không dùng ảnh Deezer: {px}')
+        solo = [c for c in self.web.calls if 'HOYO' in urllib.parse.unquote(c) and 'Sān' not in urllib.parse.unquote(c)]
+        self.assertEqual(solo, [], 'có ảnh tự đặt thì không tra Deezer')
+        self.assertIn('Ảnh nghệ sĩ bạn tự đặt (đã tải lên) (1)', out)
+        self.assertIn('Sān-Z', objs, 'nghệ sĩ khác vẫn lấy ảnh Deezer')
+        # chạy lại: không tải lại; đổi ảnh: thay ảnh cũ trên kho
+        n = len(self.storage_posts())
+        code, out = self.upload()
+        self.assertEqual(len(self.storage_posts()), n); self.assertNotIn('bạn tự đặt', out)
+        Image.new('RGB', (800, 800), (20, 30, 220)).save(self.src / 'hoyo-mix.jpg', 'JPEG')
+        self.upload()
+        hoyo = [p for (_, p) in self.fake.objects if '/artists/' in p and tai_len.artist_from_object(p.rsplit('/', 1)[1]) == 'HOYO-MiX']
+        self.assertEqual(len(hoyo), 1, f'ảnh cũ phải bị xóa: {hoyo}')
+        px = Image.open(io.BytesIO(self.artist_objects()['HOYO-MiX'][1])).convert('RGB').getpixel((300, 300))
+        self.assertTrue(px[2] > 150, f'chưa thay bằng ảnh mới: {px}')
 
     def test_ten_ghep_la_mot_nhom_thi_khong_tach(self):
         f = MP4(self.lib / 'Album' / 'Battery Girl.m4a'); f.tags['\xa9ART'] = ['Earth, Wind & Fire']; f.save()

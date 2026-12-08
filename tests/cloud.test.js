@@ -466,6 +466,48 @@ test('[đồng bộ] playlist: tạo, đổi tên, thêm bài, ảnh bìa lên S
   eq(w.localStorage.getItem('gd_plDel'), null, 'còn ghi nhớ playlist cần xóa');
 });
 
+test('[đồng bộ] ảnh playlist nghệ sĩ tự chọn: lên Supabase, máy khác đổi / bỏ thì máy này cập nhật, đổi lúc mất mạng thì gửi bù', async () => {
+  const me = w.eval('Cloud.user.id'), k = w.eval('akey')('Ca Sĩ Mây'), key = 'cu:ar:' + k;
+  const mine = async () => (await fakeState()).objects.filter(p => p.startsWith(`${me}/artists/${b64url(k)}.`) && p.endsWith('.cu.jpg'));
+  const deezer = (await fakeState()).objects.filter(p => p.includes('/artists/') && !p.endsWith('.cu.jpg')).sort();
+  await w.setCover(key, await pngFile(80, 80));
+  await until(async () => (await mine()).length === 1, 5000, 'chưa tải ảnh playlist nghệ sĩ lên');
+  const first = (await mine())[0];
+  ok(/\.\d+\.cu\.jpg$/.test(first), 'tên file sai dạng: ' + first);
+  await until(() => !w.eval('ArCu').pend.size, 2000, 'còn thay đổi chưa gửi');
+  await wait(5);
+  await w.setCover(key, await pngFile(90, 90));
+  await until(async () => { const m = await mine(); return m.length === 1 && m[0] !== first; }, 5000, 'đổi ảnh: ảnh cũ chưa được thay');
+  await w.syncCloud({ quiet: true });
+  eq((await fakeState()).objects.filter(p => p.includes('/artists/') && !p.endsWith('.cu.jpg')).sort().join(), deezer.join(), 'không được đụng ảnh nghệ sĩ Deezer');
+  const real = deezer.filter(p => w.eval('Cloud.artistFromObject')(p.split('/').pop()));
+  ok(S().artIds.has('ar:' + k) && S().artistImg.size === real.length, `ảnh tự chọn lẫn vào ảnh nghệ sĩ: ${S().artistImg.size} / ${real.length}`);
+  // máy khác đổi ảnh (mới hơn)
+  const big = new Uint8Array([...F.PNG, 1, 2, 3, 4]);
+  for (const p of await mine()) await ctl('put_object', { email: C.email, path: p.slice(me.length + 1), data: null });
+  await ctl('put_object', { email: C.email, path: `artists/${b64url(k)}.${Date.now() + 1000}.cu.jpg`, data: b64(big) });
+  const res = await w.syncCloud({ quiet: true });
+  ok(res.artistCovers, 'không báo có ảnh nghệ sĩ mới');
+  eq((await dbGet('art', key)).size, big.length, 'chưa lấy ảnh từ máy khác');
+  // máy khác bỏ ảnh tự chọn: máy này quay về ảnh nghệ sĩ
+  for (const p of await mine()) await ctl('put_object', { email: C.email, path: p.slice(me.length + 1), data: null });
+  await w.syncCloud({ quiet: true });
+  ok(!S().artIds.has(key) && (await dbGet('art', key)) === undefined, 'còn ảnh đã bỏ trên máy khác');
+  // đổi lúc mất mạng: giữ lại, có mạng thì gửi (máy chủ không ghi đè)
+  await ctl('set', { fail_all: true });
+  try { await w.setCover(key, await pngFile(70, 70)); await wait(1800); ok(w.eval('ArCu').pend.has(k), 'phải giữ thay đổi chưa gửi'); }
+  finally { await ctl('set', { fail_all: false }); }
+  await w.syncCloud({ quiet: true });
+  eq((await mine()).length, 1, 'chưa gửi bù ảnh đổi lúc mất mạng'); ok(S().artIds.has(key));
+  // bỏ ảnh trên máy này: xóa trên kho
+  await w.eval('clearCover')(key);
+  await until(async () => !(await mine()).length, 5000, 'chưa xóa ảnh trên kho');
+  ok(!w.eval('ArCu').got.has(k) && !w.eval('ArCu').pend.size);
+  // ảnh của tài khoản rời máy khi đăng xuất (kiểm tra ở test đăng xuất): đặt lại một ảnh
+  await w.setCover(key, await pngFile(60, 60));
+  await until(async () => (await mine()).length === 1 && !w.eval('ArCu').pend.size, 5000);
+});
+
 test('[đồng bộ] Supabase chưa chạy lại setup.sql mới: vẫn đồng bộ bài hát, nhắc chạy lại, chạy xong thì gửi bù', async () => {
   await ctl('set', { has_like_cols: false, has_playlists: false });
   const a = S().byId.get(ids.A);
@@ -510,7 +552,10 @@ test('[đồng bộ] đăng xuất: playlist của tài khoản rời máy (play
   ok(!S().playlists.some(p => p !== kept && synced.includes(p.id)), 'còn playlist của tài khoản sau khi đăng xuất');
   for (const id of synced) if (id !== kept.id) eq(await dbGet('playlists', id), undefined, 'còn trong bộ nhớ máy');
   ok(S().playlists.every(p => !p.synced));
+  const ak = 'cu:ar:' + w.eval('akey')('Ca Sĩ Mây');
+  ok(!S().artIds.has(ak), 'ảnh playlist nghệ sĩ của tài khoản còn sau khi đăng xuất');
   const l2 = w.login(); await fillLogin(C.email, C.password); eq(await l2, true);
+  await until(() => S().artIds.has(ak), 5000, 'đăng nhập lại không có lại ảnh playlist nghệ sĩ');
   eq(S().playlists.filter(p => p.synced).map(p => p.id).sort().join(), synced.join(), 'đăng nhập lại không có lại playlist');
   const r = await fakePl(kept.id);
   eq(r.name, 'Đổi tên lúc mất mạng', 'chưa gửi thay đổi làm trước khi đăng xuất');

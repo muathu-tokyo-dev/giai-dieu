@@ -541,6 +541,7 @@ async function setCover(key, file) {
 async function coverChanged(key) {
   const p = key.startsWith('cu:pl:') && S.playlists.find(x => 'cu:pl:' + x.id === key);
   if (p) { p.coverPending = true; await touchPlaylist(p); }
+  if (key.startsWith('cu:ar:')) artistCoverChanged(key.slice(6));
 }
 /* ---------------- hồ sơ: tên hiển thị, ảnh đại diện ----------------
    Ảnh đại diện nằm trong kho "art" (khóa me:avatar). Khi đã đăng nhập, ảnh được tải lên
@@ -1425,6 +1426,84 @@ async function clearArtistImages() {
   S.artistImg = new Map(); localStorage.removeItem('gd_artists');
 }
 
+/* Ảnh playlist nghệ sĩ bạn tự chọn (khóa cu:ar:<nghệ sĩ>) được đồng bộ giữa các máy qua kho
+   <tài khoản>/artists/<nghệ sĩ>.<thời điểm>.cu.jpg (Cloud.listArtistCovers). Ghi nhớ trong localStorage gd_arCu:
+     got:  ảnh trên kho mà máy này đang có (nghệ sĩ -> đường dẫn);
+     pend: thay đổi chưa gửi (nghệ sĩ -> {op: 'set' | 'clear', v}), gửi cùng playlist, lần đồng bộ sau nếu mất mạng.
+   Ảnh mới nhất thắng; máy có thay đổi chưa gửi thì giữ của máy đó. */
+const ArCu = { got: new Map(), pend: new Map(), v: 0 };
+function saveArCu() {
+  try { localStorage.setItem('gd_arCu', JSON.stringify({ got: [...ArCu.got], pend: [...ArCu.pend], v: ArCu.v })); } catch (e) {}
+}
+function loadArCu() {
+  const raw = localStorage.getItem('gd_arCu');
+  if (raw == null) {                                       // lần đầu có tính năng này: ảnh đã chọn trước đây cũng được gửi lên
+    for (const k of S.artIds) if (k.startsWith('cu:ar:')) ArCu.pend.set(k.slice(6), { op: 'set', v: ++ArCu.v });
+    saveArCu(); return;
+  }
+  try {
+    const o = JSON.parse(raw);
+    ArCu.got = new Map(o.got || []); ArCu.pend = new Map(o.pend || []); ArCu.v = +o.v || 0;
+  } catch (e) {}
+}
+function artistCoverChanged(k) {
+  ArCu.pend.set(k, { op: S.artIds.has('cu:ar:' + k) ? 'set' : 'clear', v: ++ArCu.v }); saveArCu();
+  queuePush();
+}
+async function pushArtistCovers() {
+  if (!ArCu.pend.size) return;
+  const list = await Cloud.listArtistCovers();
+  for (const [k, ch] of [...ArCu.pend]) {
+    const old = list.filter(o => o.key === k).map(o => o.path);
+    let path = null;
+    try {
+      if (ch.op === 'set') {
+        const blob = await dbGet('art', 'cu:ar:' + k);
+        if (blob) {
+          path = Cloud.artistCoverPath(k);
+          await Cloud.upload(path, blob.type === 'image/jpeg' ? blob : new Blob([blob], { type: 'image/jpeg' }), 'image/jpeg');
+        }
+      }
+    } catch (e) {
+      if (e.status === 0 || e.status === 401) throw e;
+      console.warn('artist cover', e); continue;            // lỗi khác: giữ thay đổi, lần đồng bộ sau thử lại
+    }
+    try { await Cloud.remove(old.filter(p => p !== path)); } catch (e) { /* ảnh cũ còn sót: ảnh mới nhất vẫn thắng */ }
+    if (path) ArCu.got.set(k, path); else ArCu.got.delete(k);
+    if (ArCu.pend.get(k) && ArCu.pend.get(k).v === ch.v) ArCu.pend.delete(k);   // đổi tiếp trong lúc gửi: gửi lại lần sau
+    saveArCu();
+  }
+}
+async function pullArtistCovers() {
+  let list;
+  try { list = await Cloud.listArtistCovers(); } catch (e) { return false; }
+  const latest = new Map();
+  for (const o of list) { const c = latest.get(o.key); if (!c || o.stamp > c.stamp) latest.set(o.key, o); }
+  let changed = false;
+  for (const k of [...ArCu.got.keys()]) {                  // máy khác đã bỏ ảnh tự chọn
+    if (latest.has(k) || ArCu.pend.has(k)) continue;
+    ArCu.got.delete(k);
+    if (S.artIds.has('cu:ar:' + k)) { await clearCover('cu:ar:' + k, true); changed = true; }
+  }
+  saveArCu();
+  for (const [k, o] of latest) {
+    if (ArCu.pend.has(k) || (ArCu.got.get(k) === o.path && S.artIds.has('cu:ar:' + k))) continue;
+    try {
+      const blob = await Cloud.download(o.path);
+      if (ArCu.pend.has(k) || !Cloud.loggedIn) continue;   // vừa đổi trên máy này / đã đăng xuất trong lúc tải
+      await dbPut('art', blob.type ? blob : new Blob([blob], { type: 'image/jpeg' }), 'cu:ar:' + k);
+      dropArtUrl('cu:ar:' + k); S.artIds.add('cu:ar:' + k); ArCu.got.set(k, o.path); saveArCu(); changed = true;
+    } catch (e) { if (e.status === 0) break; }
+  }
+  if (changed) render();
+  return changed;
+}
+// Đăng xuất: ảnh lấy từ tài khoản rời khỏi máy; ảnh chưa gửi được thì giữ lại, đăng nhập lại sẽ gửi.
+async function forgetArtistCovers() {
+  for (const k of ArCu.got.keys()) if (!ArCu.pend.has(k)) await clearCover('cu:ar:' + k, true);
+  ArCu.got = new Map(); saveArCu();
+}
+
 /* ---------------- đồng bộ playlist và bài đã thích ----------------
    Mỗi thay đổi trên máy này được đánh dấu "chưa gửi" (playlist: p.dirty, bài: t.likeDirty) rồi gửi lên Supabase
    sau 1,5 giây (gộp nhiều thay đổi liền nhau), hoặc ở lần đồng bộ sau nếu đang mất mạng. Khi đồng bộ: gửi thay đổi
@@ -1455,6 +1534,7 @@ async function doPush() {
   if (!Cloud.ready || !Cloud.loggedIn) return;
   await pushLikes();
   await pushPlaylists();
+  await pushArtistCovers();
 }
 // Supabase chưa chạy setup.sql mới (chưa có cột liked / bảng playlists): giữ thay đổi trên máy, lần đồng bộ sau gửi lại.
 async function pushLikes() {
@@ -1611,10 +1691,11 @@ async function syncCloud({ quiet = false } = {}) {
       render(); updatePlayerUI();
       await fetchCovers(covers);
       await syncArtistImages();
+      if (await pullArtistCovers()) res.artistCovers = true;
       await syncProfile();
       lastSync = Date.now(); localStorage.setItem('gd_lastSync', String(lastSync));
       const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`,
-        res.playlists && 'playlist', res.liked && 'bài đã thích'].filter(Boolean);
+        res.playlists && 'playlist', res.liked && 'bài đã thích', res.artistCovers && 'ảnh nghệ sĩ'].filter(Boolean);
       if (parts.length) toast('Đã đồng bộ: ' + parts.join(', '), 3000);
       else if (!quiet) toast('Thư viện đã mới nhất');
       return res;
@@ -1685,6 +1766,7 @@ async function logout(everywhere = false) {
   await forgetAccountPlaylists();
   for (const t of S.tracks.filter(x => x.cloud)) await removeLocal(t.id, false, true);
   await clearArtistImages();
+  await forgetArtistCovers();
   if (S.me.got) await clearCover('me:avatar', true);         // ảnh đại diện của tài khoản: không giữ sau khi đăng xuất
   S.me = { name: '', avatar: '', got: '' }; localStorage.removeItem('gd_me');
   lastSync = 0; localStorage.removeItem('gd_lastSync');
@@ -2248,7 +2330,7 @@ function framedByOtherSite() {
     for (const p of S.playlists) if (p.synced === undefined) { p.synced = false; p.dirty = p.dirty || 1; }   // playlist tạo trước khi có đồng bộ
     S.artIds = new Set(await dbKeys('art')); // chỉ đọc khóa, chưa nạp ảnh
     S.have = new Set(await dbKeys('blobs'));
-    loadArtistImgs(); loadMe();
+    loadArtistImgs(); loadArCu(); loadMe();
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
