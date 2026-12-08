@@ -123,3 +123,54 @@ test('readTags nhận ra M4A dạng DASH (iPhone không phát được)', async 
     eq(ok_.fragmented, undefined, 'M4A thường không bị coi là DASH: ' + JSON.stringify(opts));
   }
 });
+
+test('parseLRC: mốc thời gian, nhiều mốc một dòng, offset, mốc theo chữ, bỏ dòng thông tin', () => {
+  const l = parseLRC('[ar:Sơn Tùng]\n[ti:Lạc Trôi]\n[00:01.50]Dòng một\r\n[00:10.00][01:20.5]Điệp khúc\n[00:05]  <00:05.20>Từng <00:05.80>chữ  \n[00:07:25]\nkhông có mốc\n[00:03.123]Ba');
+  eq(l.map(x => x.t).join(), [1.5, 3.123, 5, 7.25, 10, 80.5].join());
+  eq(l.map(x => x.l).join('|'), 'Dòng một|Ba|Từng chữ||Điệp khúc|Điệp khúc');
+  const o = parseLRC('[offset:+500]\n[00:01.00]A\n[00:00.20]B');
+  eq(o.map(x => x.t).join(), '0,0.5', 'offset dương: lời hiện sớm hơn, không âm');
+  eq(parseLRC('[offset:-1000]\n[00:01.00]A')[0].t, 2);
+  eq(parseLRC('').length, 0); eq(parseLRC(null).length, 0); eq(parseLRC('chỉ có chữ\nkhông mốc').length, 0);
+});
+
+test('lyricIndex: dòng đang hát', () => {
+  const L = [{ t: 1 }, { t: 2 }, { t: 5 }];
+  eq(lyricIndex(L, 0), -1); eq(lyricIndex(L, 0.9), 0, 'hiện sớm 0,15 giây'); eq(lyricIndex(L, 1.5), 0);
+  eq(lyricIndex(L, 2), 1); eq(lyricIndex(L, 4.9), 2); eq(lyricIndex(L, 999), 2); eq(lyricIndex([], 3), -1);
+});
+
+test('bestLyrics: chỉ nhận bản khớp tên bài, nghệ sĩ, thời lượng; ưu tiên lời có mốc thời gian', () => {
+  const want = { title: 'Lạc Trôi', artists: ['Sơn Tùng M-TP'], duration: 272 };
+  const plain = { trackName: 'Lạc Trôi', artistName: 'Sơn Tùng M-TP', duration: 272, plainLyrics: 'a' };
+  const synced = { trackName: 'Lac Troi', artistName: 'Son Tung M-TP', duration: 274, syncedLyrics: '[00:01.00]a' };
+  const remix = { trackName: 'Lạc Trôi (Triple D Remix)', artistName: 'Sơn Tùng M-TP', duration: 310, syncedLyrics: '[00:01.00]b' };
+  const other = { trackName: 'Nơi Này Có Anh', artistName: 'Sơn Tùng M-TP', duration: 272, syncedLyrics: '[00:01.00]c' };
+  const wrongArtist = { trackName: 'Lạc Trôi', artistName: 'Ai Đó', duration: 272, syncedLyrics: '[00:01.00]d' };
+  eq(bestLyrics([plain, synced, remix, other], want), synced, 'ưu tiên lời có mốc, không dấu vẫn khớp');
+  eq(bestLyrics([remix, other], want), null, 'thời lượng lệch nhiều hoặc khác tên bài: không lấy');
+  eq(bestLyrics([wrongArtist, plain], want), plain, 'đúng nghệ sĩ hơn sai nghệ sĩ');
+  eq(bestLyrics([{ trackName: 'Lạc Trôi', artistName: 'Sơn Tùng M-TP', instrumental: true }], want).instrumental, true);
+  eq(bestLyrics([{ trackName: 'Lạc Trôi', artistName: 'Sơn Tùng M-TP' }], want), null, 'không có lời');
+  eq(bestLyrics(null, want), null); eq(bestLyrics([null, 1, 'x'], want), null);
+  eq(bestLyrics([wrongArtist], want), null, 'chỉ khớp tên bài mà sai nghệ sĩ: không đủ chắc');
+  eq(bestLyrics([wrongArtist], { title: 'Lạc Trôi', artists: [], duration: 0 }), wrongArtist, 'không biết nghệ sĩ: khớp tên là đủ');
+});
+
+test('pickColor / uiColor: màu chủ đạo của ảnh bìa, hợp nền tối', () => {
+  const img = (parts) => { const a = []; for (const [n, c] of parts) for (let i = 0; i < n; i++) a.push(...c, 255); return Uint8ClampedArray.from(a); };
+  const near3 = (a, b, m) => ok(a && a.every((v, i) => Math.abs(v - b[i]) <= 10), `${m}: ${a} ≠ ${b}`);
+  near3(pickColor(img([[100, [220, 30, 30]]])), [220, 30, 30], 'toàn đỏ');
+  near3(pickColor(img([[85, [10, 10, 12]], [15, [40, 90, 230]]])), [40, 90, 230], 'nền đen, 15% xanh: chọn xanh');
+  near3(pickColor(img([[60, [128, 128, 128]], [40, [250, 250, 250]]])), [128, 128, 128], 'ảnh xám: vẫn ra màu xám');
+  near3(pickColor(img([[97, [120, 120, 120]], [3, [255, 0, 0]]])), [120, 120, 120], 'chấm đỏ nhỏ không thắng cả ảnh');
+  eq(pickColor(Uint8ClampedArray.from([255, 0, 0, 0, 0, 255, 0, 10])), null, 'ảnh trong suốt');
+  eq(pickColor(new Uint8ClampedArray(0)), null);
+  const hex = uiColor([255, 0, 0], 0.3);
+  ok(/^#[0-9a-f]{6}$/.test(hex), hex);
+  const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  ok(rgb[0] > rgb[1] && rgb[0] > rgb[2], 'vẫn là màu đỏ: ' + hex);
+  near((Math.max(...rgb) + Math.min(...rgb)) / 510, 0.3, 0.01, 'độ sáng');
+  eq(uiColor([128, 128, 128], 0.3), '#4d4d4d', 'màu xám giữ là xám');
+  eq(uiColor([300, -5, 0], 0.5).length, 7, 'giá trị ngoài khoảng');
+});

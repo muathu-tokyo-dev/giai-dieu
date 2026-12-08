@@ -2,6 +2,10 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<!-- Bảo mật: chỉ chạy mã của chính app (không mã nhúng, không mã từ trang khác), chỉ kết nối tới app,
+     project Supabase và lrclib.net (lời bài hát, chỉ gửi tên bài + nghệ sĩ khi bạn mở lời). Đổi project Supabase thì sửa URL ở đây cho khớp supabase/config.json (test sẽ báo nếu lệch). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob: https://bfdzhiktzauztbgpgszg.supabase.co; connect-src 'self' https://bfdzhiktzauztbgpgszg.supabase.co https://lrclib.net; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <title>Giai Điệu</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -30,6 +34,11 @@
     </div>
   </div>
 
+  <div id="selbar" class="hidden" role="toolbar" aria-label="Các bài đã chọn">
+    <div class="sb-top"><button data-s="cancel" class="btn sm">Hủy</button><b id="selN"></b><button data-s="all" class="btn sm">Chọn tất cả</button></div>
+    <div class="sb-acts"></div>
+  </div>
+
   <nav id="tabs">
     <button data-tab="home" class="on"><span data-ic="home"></span><small>Trang chủ</small></button>
     <button data-tab="search"><span data-ic="search"></span><small>Tìm kiếm</small></button>
@@ -44,6 +53,7 @@
     <button id="plMore" class="icbtn" aria-label="Thêm" data-ic="more"></button>
   </div>
   <div class="pl-art-wrap"><div id="plArt" class="cover xl"></div></div>
+  <div id="lyr" aria-label="Lời bài hát"></div>
   <div class="pl-info">
     <div class="meta"><div id="plTitle" class="t"></div><div id="plArtist" class="s"></div></div>
     <button id="plLike" class="icbtn" aria-label="Thích"></button>
@@ -60,7 +70,10 @@
   <div class="pl-foot">
     <button id="bTimer" class="icbtn" aria-label="Hẹn giờ tắt" data-ic="moon"></button>
     <span id="timerTxt"></span>
-    <button id="bQueue" class="icbtn" aria-label="Danh sách chờ" data-ic="queue"></button>
+    <div class="r">
+      <button id="bLyr" class="icbtn" aria-label="Lời bài hát" data-ic="lyrics"></button>
+      <button id="bQueue" class="icbtn" aria-label="Danh sách chờ" data-ic="queue"></button>
+    </div>
   </div>
 </section>
 

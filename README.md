@@ -12,8 +12,16 @@ App chạy trên iPhone X (iOS 16) và các máy cũ hơn từ iOS 15 trở lên
 - Thư viện chia theo Bài hát, Playlist, Nghệ sĩ, Album.
 - **Playlist nghệ sĩ tự động:** bài của cùng nghệ sĩ được gom thành playlist mang tên nghệ sĩ, kèm ảnh nghệ sĩ. Bài của nhiều nghệ sĩ ("Sān-Z, HOYO-MiX & Jane Huang") được xếp vào từng người.
 - Thích bài hát, tạo, đổi tên và xóa playlist. Ảnh bìa playlist mặc định ghép từ 4 bài thêm vào gần nhất; đổi được bằng ảnh trong máy (⋯ → Đổi ảnh bìa), áp dụng cho cả playlist nghệ sĩ.
-- Phát ngẫu nhiên, lặp lại (cả danh sách hoặc một bài), danh sách chờ, "Phát tiếp theo".
-- Điều khiển nhạc từ màn hình khóa và Trung tâm điều khiển.
+- **Playlist và bài đã thích đồng bộ giữa các máy** (khi đăng nhập): tạo playlist trên máy tính thì iPhone cũng có, kể cả ảnh bìa tự chọn. Thay đổi làm lúc mất mạng được gửi lên khi có mạng lại. Bài đã thích xếp theo lần thích gần nhất.
+- **Lời bài hát chạy theo nhạc:** trong trình phát, nút lời bài hát (cạnh nút danh sách chờ). Dòng đang hát được tô sáng và tự cuộn; chạm một dòng để tua tới đó. Lời lấy miễn phí từ [LRCLIB](https://lrclib.net) và chỉ được tìm khi bạn mở phần lời (gửi đi tên bài và nghệ sĩ, không gì khác); lời đã tải được lưu trên máy để xem offline. App chỉ nhận bản lời đúng tên bài, đúng nghệ sĩ và dài gần bằng bài (tránh lời của bản remix / live).
+- **Tự động phát bài tương tự** khi hết danh sách chờ: cùng nghệ sĩ trước, rồi bài cùng album, bài bạn thích / nghe nhiều. Tắt / bật trong Danh sách chờ. Mất mạng thì chỉ chọn bài đã có trên máy.
+- **Màu theo ảnh bìa:** nền trình phát, thanh phát nhỏ và đầu trang playlist / album / nghệ sĩ lấy màu chủ đạo của ảnh bìa.
+- **Sắp xếp bằng kéo thả:** giữ ≡ rồi kéo để đổi thứ tự trong Danh sách chờ và trong "Sửa playlist" (nút bút chì ở trang playlist); nhấn ⊖ để bỏ bài.
+- **Chọn nhiều bài:** nhấn giữ một bài (máy tính: chuột phải hoặc Ctrl + bấm), hoặc nút chọn ở trang playlist / Thư viện. Sau đó phát, phát tiếp, thêm vào danh sách chờ / playlist, thích, tải về hoặc bỏ khỏi playlist cùng lúc.
+- Phát ngẫu nhiên, lặp lại (cả danh sách hoặc một bài), danh sách chờ (chia phần "Tiếp theo" và "Tự động phát"), "Phát tiếp theo".
+- Điều khiển nhạc từ màn hình khóa và Trung tâm điều khiển: bài trước, phát / tạm dừng, bài sau.
+- Hồ sơ (chạm ảnh đại diện ở Trang chủ): tên hiển thị, ảnh đại diện, thống kê nghe nhạc. Khi đăng nhập, hồ sơ được lưu lên Supabase để máy khác cũng thấy.
+- Trên máy tính (màn hình rộng): Trang chủ có thêm thanh tìm kiếm.
 - Hẹn giờ tắt nhạc (15, 30, 45, 60 phút hoặc khi hết bài).
 - Sửa thông tin bài hát, xóa bài khỏi app (bài từ máy tính thì xóa vĩnh viễn trên Supabase ngay trong app).
 
@@ -58,9 +66,10 @@ Nhạc được lưu ở một kho **riêng tư** trên Supabase (gói Free: 1 G
 4. (Không bắt buộc) Tải lên xong có thể **xóa nhạc trong `music\`** cho nhẹ máy: bài vẫn nằm trên Supabase. Lần sau thư mục chỉ cần chứa bài mới; danh sách nghệ sĩ trong thư viện được nhớ trong `.cache\thu-vien.json` nên bài mới trùng tên vẫn đoán được nghệ sĩ. Nên giữ một bản sao nhạc ở nơi khác (ổ cứng ngoài, Google Drive…), vì gói Free của Supabase không có sao lưu.
 
 **Trong app:** Thư viện → nút ☁ để đăng nhập (lần đầu), đồng bộ ngay, tải tất cả để nghe offline, xóa các bản đã tải, đăng xuất.
-- Danh sách bài và ảnh bìa được đồng bộ mỗi khi mở app. File nhạc chỉ tải về khi phát lần đầu (bài kế tiếp trong danh sách chờ được tải trước), sau đó nghe được khi không có mạng. Bài chưa tải về có dấu ☁ nhỏ.
+- Danh sách bài và ảnh bìa được đồng bộ mỗi khi mở app. Bài chưa có trên máy được **phát ngay** bằng link trực tuyến tạm thời (hết hạn sau 1 giờ; khi đó app tự chuyển sang bản đã tải về), đồng thời được tải về máy ở chế độ nền; bài kế tiếp trong danh sách chờ cũng được tải trước. Sau đó nghe được khi không có mạng. Bài chưa tải về có dấu ☁ nhỏ.
 - **Xóa bài:** trong app, ⋯ → Xóa khỏi thư viện → **Xóa vĩnh viễn**: bài bị xóa trên Supabase và biến mất trên mọi máy. (Hoặc xóa file trong `music\` rồi chạy `them_nhac.bat --prune`; script liệt kê và hỏi lại trước khi xóa.)
 - **Sửa tên bài / nghệ sĩ / album** trong app (⋯ → Sửa thông tin) được lưu lên Supabase.
+- **Playlist, ảnh bìa playlist và bài đã thích** được lưu lên Supabase (bảng `playlists`, cột `liked` của bảng `tracks`, ảnh trong `<tài khoản>/playlists/`). Đăng xuất thì chúng rời khỏi máy, đăng nhập lại là có; playlist có thay đổi chưa gửi được (mất mạng) thì được giữ lại trên máy. Playlist có bài nhập bằng nút + của máy khác: máy này chỉ hiện các bài nó có. Nếu chưa chạy lại `supabase/setup.sql` bản mới, app vẫn đồng bộ bài hát bình thường và nhắc bạn chạy lại (trong Thư viện → ☁).
 - Nhạc nhập bằng nút **+** vẫn dùng như trước và chỉ nằm trên iPhone.
 
 ```
@@ -70,7 +79,7 @@ Thư mục `music\` và `music-library\` nằm trong `.gitignore`: **nhạc khô
 
 ### Cài đặt Supabase (làm một lần)
 1. Vào project trên [supabase.com](https://supabase.com) → **SQL Editor** → **New query** → dán toàn bộ file `supabase/setup.sql` → **Run**.
-   File này tạo bảng danh sách bài `tracks`, kho file riêng tư `library` và quy tắc "mỗi tài khoản chỉ thấy nhạc của mình". Chạy lại nhiều lần vẫn an toàn.
+   File này tạo bảng danh sách bài `tracks`, bảng `playlists`, kho file riêng tư `library` và quy tắc "mỗi tài khoản chỉ thấy dữ liệu của mình". Chạy lại nhiều lần vẫn an toàn.
 2. **Authentication → Users → Add user → Create new user**: tạo tài khoản của bạn (email + mật khẩu), đánh dấu *Auto Confirm User*.
 3. **Authentication → Sign In / Providers**: **tắt "Allow new users to sign up"**, để người lạ không tự tạo tài khoản rồi dùng hết dung lượng của bạn.
 4. Chép `.env.example` thành `.env` và điền email (mật khẩu có thể bỏ trống, script sẽ hỏi).
@@ -100,6 +109,29 @@ them_nhac.bat --prune          # thêm: xóa trên Supabase những bài đã x�
 py tools/tai_len.py --dry-run  # xem trước sẽ tải lên những gì
 ```
 
+## Bảo mật
+**Đã có sẵn trong app và script:**
+- **Chặn mã lạ (Content-Security-Policy trong `index.html`):** app chỉ chạy mã của chính nó, chỉ kết nối tới chính nó, project Supabase và `lrclib.net` (lời bài hát). Kể cả khi một file nhạc có tên bài chứa mã độc, mã đó không chạy được. Mọi tên bài / nghệ sĩ / album / playlist cũng được mã hóa trước khi hiện (có test thử với mã độc thật).
+- **Không cho trang lạ nhúng app** (chống lừa bấm "Xóa vĩnh viễn" qua một trang giả).
+- **Chỉ nhận cấu hình an toàn:** app và script từ chối Supabase qua `http://` và từ chối khóa bí mật (`sb_secret_…`, `service_role`), không gửi chúng đi đâu, và kiểm tra TRƯỚC khi hỏi mật khẩu.
+- **Kho nhạc riêng tư:** chỉ tài khoản của bạn đọc / ghi được (quy tắc trong `supabase/setup.sql`). Link nghe trực tuyến chỉ có hiệu lực 1 giờ. Bài nào trỏ tới file ngoài thư mục của tài khoản bị bỏ qua.
+- **Playlist trên Supabase** có cùng quy tắc: chỉ chủ sở hữu đọc / ghi được, dữ liệu bị ràng buộc (mã playlist và mã bài chỉ gồm chữ / số, tên tối đa 200 ký tự, ảnh bìa phải nằm trong thư mục của chủ). App cũng bỏ qua playlist có dữ liệu lạ.
+- **Lời bài hát:** chỉ gửi tên bài và nghệ sĩ tới `lrclib.net`, không cookie, không gửi email hay mã tài khoản; lời được hiện như chữ thường (không chạy được mã).
+- **Ảnh đại diện / ảnh bìa tự chọn được vẽ lại thành JPEG mới**, nên thông tin ẩn trong ảnh chụp (vị trí GPS, loại máy…) không bị tải lên.
+- **Script trên máy tính chỉ tải qua `https://`**, giới hạn dung lượng tải về, không theo chuyển hướng sang `http://`, từ chối ảnh "bom giải nén". Địa chỉ dạng `file:///…` (đọc file trên máy) bị từ chối, kể cả khi ai đó sửa `tra-cuu.json`.
+- **Đăng xuất khỏi mọi thiết bị** (Hồ sơ → Đăng xuất khỏi mọi thiết bị) khi mất điện thoại.
+- **Test tự động** quét repo: không có khóa bí mật, mật khẩu, file nhạc, `.env`; CSP khớp `supabase/config.json`.
+
+**Việc bạn cần làm trên Supabase (một lần, sau khi cập nhật):**
+1. Chạy lại **toàn bộ `supabase/setup.sql`** trong SQL Editor (an toàn, không mất dữ liệu). Bản mới thêm: bảng `playlists` và cột `liked` (đồng bộ playlist / bài đã thích), cấm `TRUNCATE`, ràng buộc dữ liệu (file phải nằm trong thư mục của chủ bài, đúng loại, độ dài hợp lý), và chỉ cho ghi vào các thư mục `music`, `covers`, `artists`, `profile`, `playlists`.
+2. Chạy `py tools/kiem_tra_supabase.py`: mọi mục phải là ✓.
+3. **Authentication → Sign In / Providers:** giữ **tắt** "Allow new users to sign up"; tắt "Allow anonymous sign-ins".
+4. **Authentication → Policies / Passwords** (nếu có): độ dài mật khẩu tối thiểu 12, yêu cầu chữ hoa, chữ thường, số và ký hiệu. Dùng mật khẩu **riêng** cho Supabase, không dùng lại mật khẩu ở nơi khác.
+5. **Bật xác thực 2 lớp (MFA) cho tài khoản supabase.com** của bạn (Account → Security), vì ai vào được trang quản trị là đọc được mọi thứ.
+6. Để trống `SUPABASE_PASSWORD` trong `.env` (script sẽ hỏi mỗi lần chạy).
+
+**Giới hạn cần biết:** phiên đăng nhập được lưu trong bộ nhớ của app trên máy (như mọi web app). GitHub Pages dùng chung một tên miền `<tên-github>.github.io` cho mọi repo của bạn, nên **đừng đưa trang web không tin cậy lên GitHub Pages của cùng tài khoản**: chúng chạy chung tên miền với app. Muốn tách hẳn thì dùng tên miền riêng.
+
 ## Kiểm thử (dành cho người sửa code)
 Code web app chia làm 3 file: `lib.js` chứa các hàm đọc thông tin bài hát và tiện ích, `cloud.js` lo việc kết nối Supabase (đăng nhập, lấy danh sách bài, tải file), còn `app.js` chứa giao diện, trình phát, cơ sở dữ liệu và phần đồng bộ.
 Test nằm trong thư mục `tests/`. Cần Python 3 và Edge (hoặc Chrome):
@@ -112,7 +144,8 @@ py tests/run.py --serve    # mở trang test web app để xem trực tiếp tro
 ```
 
 - **Web app** (chạy trong trình duyệt headless): unit test cho `lib.js` (đọc thẻ ID3/M4A, thời lượng, tên file, tìm kiếm không dấu) và test tích hợp chạy app thật (nhập nhạc, lưu trữ, ảnh bìa, tìm kiếm, playlist, playlist nghệ sĩ, ảnh bìa ghép / tự chọn, phát nhạc, hẹn giờ, xóa bài, mở lại app).
-- **Đồng bộ Supabase** (`tests/cloud.test.js`): app thật + máy chủ Supabase **giả** (`tests/fake_supabase.py`): đăng nhập, sai mật khẩu, đồng bộ thêm / sửa / xóa bài, tải nhạc khi phát, tải trước bài kế tiếp, tải tất cả, token hết hạn, phiên bị thu hồi, Supabase lỗi, đăng xuất.
+- **Đồng bộ Supabase** (`tests/cloud.test.js`): app thật + máy chủ Supabase **giả** (`tests/fake_supabase.py`): đăng nhập, sai mật khẩu, đồng bộ thêm / sửa / xóa bài, tải nhạc khi phát, tải trước bài kế tiếp, tải tất cả, token hết hạn, phiên bị thu hồi, Supabase lỗi, đăng xuất, đồng bộ playlist / bài đã thích (cả lúc mất mạng, cả khi chưa chạy lại setup.sql), lời bài hát (LRCLIB giả).
+- **Tính năng giống Spotify** (`tests/app.test.js`): tự động phát bài tương tự, kéo thả trong danh sách chờ và khi sửa playlist, chọn nhiều bài, màu theo ảnh bìa.
 - **Script Python**: cũng chạy với máy chủ Supabase giả, không đụng tới project thật. Việc kiểm tra quy tắc phân quyền trên project thật do `tools/kiem_tra_supabase.py` đảm nhận.
 
 File nhạc và ảnh dùng để test do code tự tạo ra, không cần file thật.

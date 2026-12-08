@@ -46,6 +46,29 @@ def lookup_enabled(env_file=ENV_FILE):
     return settings(env_file).get('TRA_CUU', '').strip().lower() not in ('khong', 'không', '0', 'no', 'off', 'false')
 
 
+def supabase_problem(url, key):
+    """Lý do không được dùng cấu hình Supabase này, hoặc None nếu an toàn:
+    - phải là https:// (mật khẩu không bao giờ đi qua kết nối không mã hóa; http chỉ cho máy chủ thử trên chính máy này);
+    - khóa phải là khóa CÔNG KHAI: khóa bí mật (secret / service_role) bỏ qua mọi quy tắc phân quyền, không được dùng ở đây."""
+    import base64, json, urllib.parse
+    u = urllib.parse.urlsplit(str(url or ''))
+    if not (u.scheme == 'https' or (u.scheme == 'http' and u.hostname in ('127.0.0.1', 'localhost'))) or not u.hostname:
+        return f'URL Supabase phải bắt đầu bằng https:// ({url})'
+    key = str(key or '')
+    role = None
+    try:
+        part = key.split('.')[1]
+        role = json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))).get('role')
+    except (IndexError, ValueError, AttributeError):
+        pass
+    if key.lower().startswith('sb_secret_') or role == 'service_role':
+        return ('Đây là khóa BÍ MẬT (secret / service_role). Chỉ dùng khóa công khai (publishable / anon); '
+                'nếu khóa bí mật đã lộ, hãy tạo khóa mới trong Supabase → Project Settings → API Keys.')
+    if not key:
+        return 'Thiếu khóa công khai (publishableKey)'
+    return None
+
+
 def library_file(env_file=ENV_FILE):
     """Danh sách nghệ sĩ của thư viện trên Supabase (tai_len.py ghi sau mỗi lần chạy), để gan_anh_bia.py đoán
     nghệ sĩ cho bài mới kể cả khi thư mục nhạc chỉ còn vài bài (bạn đã xóa nhạc cũ sau khi tải lên).

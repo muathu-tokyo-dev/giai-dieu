@@ -37,6 +37,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
             return
+        if FAKE and self.path.split('?')[0] in ('/', '/index.html'):
+            # Giữ nguyên chính sách bảo mật (CSP) của app, chỉ đổi project Supabase thật thành máy chủ giả, và cho
+            # phép eval: trang test đọc trạng thái app bằng w.eval(...). Vi phạm CSP nào khác cũng làm test báo lỗi.
+            real = json.load(open(os.path.join(ROOT, 'supabase', 'config.json'), encoding='utf-8'))['url'].rstrip('/')
+            html = open(os.path.join(ROOT, 'index.html'), encoding='utf-8').read()
+            assert html.count(real) == 2, 'CSP trong index.html phải có đúng URL Supabase của supabase/config.json'
+            html = html.replace(real, FAKE.url).replace("script-src 'self'", "script-src 'self' 'unsafe-eval'")
+            data = html.encode()
+            self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
         super().do_GET()
 
     def do_POST(self):

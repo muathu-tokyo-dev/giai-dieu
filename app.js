@@ -45,6 +45,11 @@ const IC = {
   logout: ['s', '<path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3"/>'],
   image: ['s', '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>'],
   undo: ['s', '<path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/>'],
+  lyrics: ['s', '<path d="M4 4h16v12H9l-5 4z"/><path d="M8 8h8M8 12h5"/>'],
+  drag: ['s', '<path d="M4 9h16M4 15h16"/>'],
+  check: ['s', '<path d="M5 12.5l4.5 4.5L19 7.5"/>'],
+  minus: ['s', '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'],
+  select: ['s', '<rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="M14 6.5h7M14 17.5h7"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M4.8 17.6l1.5 1.5 2.6-2.8"/>'],
 };
 function ic(n, cls = '') { const d = IC[n]; return `<svg class="ic ${d[0]} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d[1]}</svg>`; }
 
@@ -52,13 +57,16 @@ function ic(n, cls = '') { const d = IC[n]; return `<svg class="ic ${d[0]} ${cls
 let db;
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('giaidieu', 1);
-    r.onupgradeneeded = () => {
+    const r = indexedDB.open('giaidieu', 2);
+    r.onupgradeneeded = e => {
       const d = r.result;
-      d.createObjectStore('tracks', { keyPath: 'id' });
-      d.createObjectStore('blobs');
-      d.createObjectStore('art');
-      d.createObjectStore('playlists', { keyPath: 'id' });
+      if (e.oldVersion < 1) {
+        d.createObjectStore('tracks', { keyPath: 'id' });
+        d.createObjectStore('blobs');
+        d.createObjectStore('art');
+        d.createObjectStore('playlists', { keyPath: 'id' });
+      }
+      if (e.oldVersion < 2) d.createObjectStore('lyrics');   // lời bài hát đã tải (khóa: mã bài)
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
@@ -105,7 +113,9 @@ const S = {
   artistImg: new Map(),     // tên nghệ sĩ (chữ thường) -> { name, path, got }: ảnh nghệ sĩ trên Supabase
   syncing: false,
   queue: [], orig: null, qi: -1, shuffle: false, repeat: 'off', from: '',
-  tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '',
+  autoplay: true, autoStart: -1, // tự động phát bài tương tự; autoStart: vị trí bài tự thêm đầu tiên trong danh sách chờ (-1: không có)
+  tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '', hq: '',
+  me: { name: '', avatar: '', got: '' }, // hồ sơ: tên hiển thị, ảnh đại diện trên Supabase (và bản nào đã tải về)
   lists: [], needsLoad: false, pendingPos: 0, sleepTimer: null, sleepAt: 0, sleepEnd: false,
 };
 const audio = $('#audio');
@@ -232,7 +242,53 @@ function artHTML(key, size = '', icon = 'note', seed = 'x') {
   return `<div class="cover ${size}" style="${g}">${ic(icon)}</div>`;
 }
 function coverHTML(t, size = '', icon = 'note', seed) { return artHTML(t && t.id, size, icon, seed || (t ? t.album || t.title : 'x')); }
-function dropArtUrl(key) { if (S.art.has(key)) { URL.revokeObjectURL(S.art.get(key)); S.art.delete(key); } }
+function dropArtUrl(key) {
+  if (S.art.has(key)) { URL.revokeObjectURL(S.art.get(key)); S.art.delete(key); }
+  colorCache.delete(key); if (key === lastColorId) lastColorId = null;
+}
+/* Màu chủ đạo của ảnh (khóa trong kho "art"), để tô nền trình phát và đầu trang playlist / album, như Spotify. */
+const colorCache = new Map();
+let lastColorId = null;
+function coverColor(key) {
+  if (!key || !S.artIds.has(key)) return Promise.resolve(null);
+  if (colorCache.has(key)) return colorCache.get(key);
+  const p = artUrl(key).then(u => u && new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 24;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img, 0, 0, 24, 24);
+        res(pickColor(g.getImageData(0, 0, 24, 24).data));
+      } catch (e) { res(null); }
+    };
+    img.onerror = () => res(null);
+    img.src = u;
+  })).catch(() => null);
+  colorCache.set(key, p);
+  return p;
+}
+function tintPlayer(t) {
+  if (t.id === lastColorId) return;
+  lastColorId = t.id;
+  const g = GRADS[hash(t.album || t.title) % GRADS.length];      // trong lúc chờ (hoặc bài không có ảnh): màu theo tên
+  player.style.setProperty('--pc', g[0] + '66'); $('#mini').style.removeProperty('--mc');
+  coverColor(t.id).then(rgb => {
+    if (!rgb || cur() !== t || lastColorId !== t.id) return;
+    player.style.setProperty('--pc', uiColor(rgb, 0.36));
+    $('#mini').style.setProperty('--mc', uiColor(rgb, 0.22));
+  });
+}
+// Ảnh tiêu biểu cho đầu trang: ảnh tự chọn, ảnh nghệ sĩ, hoặc ảnh bìa đầu tiên.
+function tintKey(keys, ids) {
+  for (const k of keys) if (S.artIds.has(k)) return k;
+  return ids.find(id => S.artIds.has(id)) || null;
+}
+function tintHeader() {
+  const el = $('#view .dbg[data-tint]'); if (!el) return;
+  const key = el.dataset.tint;
+  coverColor(key).then(rgb => { if (rgb && el.isConnected) { el.style.setProperty('--dc', uiColor(rgb, 0.34)); el.classList.add('on'); } });
+}
 function firstWithArt(ids) { for (const id of ids) if (S.artIds.has(id)) return S.byId.get(id); return S.byId.get(ids[0]); }
 function groupCover(ids, size, icon, seed) { return coverHTML(firstWithArt(ids), size, icon, seed); }
 /* Ảnh ghép 2x2 từ ảnh bìa của 4 bài đầu tiên trong ids (mỗi album lấy một ảnh), như Spotify.
@@ -316,7 +372,7 @@ async function deleteTrack(id) {
     return;
   }
   if (!await confirmBox('Xóa bài hát?', `“${t.title}” sẽ bị xóa khỏi app. File gốc trong app Tệp vẫn còn.`, 'Xóa')) return;
-  await removeLocal(id);
+  await removeLocal(id, true);
   saveState(); updatePlayerUI(); render(); toast('Đã xóa');
 }
 
@@ -325,23 +381,29 @@ async function deleteCloudTrack(id) {
   if (!await confirmBox('Xóa vĩnh viễn?', `“${t.title}” sẽ bị xóa khỏi Supabase (cả file nhạc) và biến mất trên mọi máy. Không hoàn tác được.`, 'Xóa vĩnh viễn')) return;
   try { await Cloud.deleteTrack(id, [t.cloud.audio, t.cloud.cover]); }
   catch (e) { toast('Không xóa được trên Supabase: ' + e.message, 3500); return; }
-  await removeLocal(id);
+  await removeLocal(id, true);
   saveState(); updatePlayerUI(); render(); toast('Đã xóa vĩnh viễn');
 }
 
-// Gỡ hẳn một bài khỏi iPhone: thông tin, file nhạc, ảnh bìa, playlist, danh sách chờ.
-async function removeLocal(id) {
+// Gỡ hẳn một bài khỏi iPhone: thông tin, file nhạc, ảnh bìa, lời bài hát, playlist, danh sách chờ.
+// byUser: bạn tự xóa bài: playlist đã đồng bộ cũng được sửa trên Supabase. (Bài bị gỡ do đồng bộ / đăng xuất thì không.)
+async function removeLocal(id, byUser = false, keepInPlaylists = false) {
   dropPrep(id);
-  await dbDel('tracks', id); await dbDel('blobs', id); await dbDel('art', id);
+  await dbDel('tracks', id); await dbDel('blobs', id); await dbDel('art', id); await dbDel('lyrics', id);
   S.tracks = S.tracks.filter(x => x.id !== id); S.byId.delete(id);
   S.artIds.delete(id); S.have.delete(id);
   dropArtUrl(id);
-  for (const p of S.playlists) if (p.trackIds.includes(id)) { p.trackIds = p.trackIds.filter(x => x !== id); await dbPut('playlists', p); }
+  if (!keepInPlaylists) for (const p of S.playlists) if (p.trackIds.includes(id)) {
+    p.trackIds = p.trackIds.filter(x => x !== id);
+    if (byUser) await touchPlaylist(p); else await dbPut('playlists', p);
+  }
   const wasCur = S.queue[S.qi] === id;
   const ci = S.queue.indexOf(id);
   S.queue = S.queue.filter(x => x !== id);
   if (S.orig) S.orig = S.orig.filter(x => x !== id);
   if (ci >= 0 && ci < S.qi) S.qi--;
+  if (ci >= 0 && ci < S.autoStart) S.autoStart--;
+  if (S.autoStart >= S.queue.length) S.autoStart = -1;
   if (wasCur) {
     resumeOnReturn = false; audio.pause(); audio.removeAttribute('src');
     if (S.qi >= S.queue.length) S.qi = S.queue.length - 1;
@@ -362,34 +424,54 @@ async function editTrack(id) {
     try { await Cloud.updateTrack(id, { title: next.title, artist: next.artist === 'Nghệ sĩ không rõ' ? '' : next.artist, album: next.album }); }
     catch (e) { toast('Không lưu được lên Supabase: ' + e.message, 3500); return; }
   }
+  if (next.title !== t.title || next.artist !== t.artist) { await dbDel('lyrics', id); if (Lyrics.id === id) Lyrics.id = null; }
   Object.assign(t, next);
   await saveTrack(t); updatePlayerUI(); render();
 }
 
 async function toggleLike(id) {
   const t = S.byId.get(id); if (!t) return;
-  t.liked = !t.liked; await saveTrack(t);
+  await setLiked([t], !t.liked);
   toast(t.liked ? 'Đã thêm vào Bài hát đã thích' : 'Đã bỏ thích');
   updatePlayerUI(); render();
 }
+// Thích / bỏ thích nhiều bài. Bài từ máy tính được đánh dấu "chưa gửi" (likeDirty) rồi gửi lên Supabase,
+// để máy khác cũng thấy; mất mạng thì gửi ở lần đồng bộ sau.
+async function setLiked(list, on) {
+  for (const t of list) {
+    if (!!t.liked === on) continue;
+    t.liked = on; t.likedAt = on ? Date.now() : 0;
+    if (t.cloud) t.likeDirty = true;
+    await saveTrack(t);
+  }
+  queuePush();
+}
 
 /* ---------------- playlist ---------------- */
-async function createPlaylist(firstTrack) {
+const PL_NAME_MAX = 200;
+async function createPlaylist(first) {
+  const ids = first == null ? [] : [].concat(first);
   const v = await form('Tạo playlist', [{ name: 'name', label: 'Tên playlist', value: `Playlist của tôi #${S.playlists.length + 1}` }], 'Tạo');
   if (!v || !v.name) return null;
-  const p = { id: uid(), name: v.name, trackIds: firstTrack ? [firstTrack] : [], createdAt: Date.now() };
-  await dbPut('playlists', p); S.playlists.push(p);
-  toast(firstTrack ? `Đã thêm vào “${p.name}”` : 'Đã tạo playlist');
+  const p = { id: uid(), name: v.name.slice(0, PL_NAME_MAX), trackIds: [...new Set(ids)], createdAt: Date.now(), synced: false, dirty: 0 };
+  S.playlists.push(p); await touchPlaylist(p);
+  toast(ids.length ? `Đã thêm vào “${p.name}”` : 'Đã tạo playlist');
   render(); return p;
 }
-function addToPlaylistSheet(id) {
-  const items = [{ label: 'Tạo playlist mới', icon: 'plus', fn: () => createPlaylist(id) }]
+// Thêm một hoặc nhiều bài vào playlist (bỏ qua bài đã có).
+function addToPlaylistSheet(ids) {
+  ids = [].concat(ids);
+  const items = [{ label: 'Tạo playlist mới', icon: 'plus', fn: () => createPlaylist(ids) }]
     .concat(S.playlists.map(p => ({ label: p.name, icon: 'list', fn: async () => {
-      if (p.trackIds.includes(id)) return toast('Bài này đã có trong playlist');
-      p.trackIds.push(id); await dbPut('playlists', p); toast(`Đã thêm vào “${p.name}”`); render();
+      const add = ids.filter(id => !p.trackIds.includes(id));
+      if (!add.length) return toast(ids.length > 1 ? 'Các bài này đã có trong playlist' : 'Bài này đã có trong playlist');
+      p.trackIds.push(...add); await touchPlaylist(p);
+      toast(ids.length > 1 ? `Đã thêm ${add.length} bài vào “${p.name}”` : `Đã thêm vào “${p.name}”`); render();
     } })));
   sheet(items, '<div class="title">Thêm vào playlist</div>');
 }
+// Các bài của playlist còn trong thư viện máy này (playlist đồng bộ từ máy khác có thể chứa bài chỉ có ở máy đó).
+const plTracks = p => p.trackIds.map(id => S.byId.get(id)).filter(Boolean);
 function coverItems(key, def) {
   const items = [{ label: 'Đổi ảnh bìa (chọn từ Ảnh)', icon: 'image', fn: () => pickCover(key) }];
   if (S.artIds.has(key)) items.push({ label: 'Dùng ảnh mặc định (' + def + ')', icon: 'undo', fn: () => clearCover(key) });
@@ -397,15 +479,23 @@ function coverItems(key, def) {
 }
 async function playlistMenu(p) {
   sheet([
-    { label: 'Đổi tên', icon: 'edit', fn: async () => {
-      const v = await form('Đổi tên playlist', [{ name: 'name', label: 'Tên mới', value: p.name }]);
-      if (v && v.name) { p.name = v.name; await dbPut('playlists', p); render(); } } },
+    { label: 'Đổi tên', icon: 'edit', fn: () => renamePlaylist(p) },
+    ...(plTracks(p).length > 1 ? [{ label: 'Sửa playlist (sắp xếp, bỏ bài)', icon: 'drag', fn: () => go({ v: 'plEdit', a: p.id }) }] : []),
     ...coverItems('cu:pl:' + p.id, 'ghép 4 bài gần nhất'),
     { label: 'Xóa playlist', icon: 'trash', danger: true, fn: async () => {
-      if (!await confirmBox('Xóa playlist?', `“${p.name}” sẽ bị xóa. Các bài hát vẫn còn trong thư viện.`, 'Xóa')) return;
-      await dbDel('playlists', p.id); await clearCover('cu:pl:' + p.id, true);
-      S.playlists = S.playlists.filter(x => x !== p); back(); } },
-  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${p.trackIds.length} bài</div></div></div>`);
+      if (!await confirmBox('Xóa playlist?', `“${p.name}” sẽ bị xóa${p.synced ? ' trên mọi máy' : ''}. Các bài hát vẫn còn trong thư viện.`, 'Xóa')) return;
+      await deletePlaylist(p); back(); } },
+  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${plTracks(p).length} bài</div></div></div>`);
+}
+async function renamePlaylist(p) {
+  const v = await form('Đổi tên playlist', [{ name: 'name', label: 'Tên mới', value: p.name }]);
+  if (v && v.name) { p.name = v.name.slice(0, PL_NAME_MAX); await touchPlaylist(p); render(); }
+}
+async function deletePlaylist(p) {
+  S.playlists = S.playlists.filter(x => x !== p);
+  await dbDel('playlists', p.id); await clearCover('cu:pl:' + p.id, true);
+  // Playlist đã có trên Supabase: ghi nhớ để xóa trên máy chủ (ngay, hoặc ở lần đồng bộ sau nếu đang mất mạng).
+  if (p.synced || pushingPl.has(p.id) || p.cover) { savePlDel(loadPlDel().concat({ id: p.id, cover: p.cover || null })); queuePush(); }
 }
 function artistMenu(a) {
   sheet(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? 'ảnh nghệ sĩ' : 'ghép 4 bài gần nhất'),
@@ -414,11 +504,12 @@ function artistMenu(a) {
 
 /* ---------------- ảnh bìa tự chọn ---------------- */
 const imgInput = $('#imgFile');
-function pickCover(key) {
+function pickImage(fn) {
   imgInput.value = '';
-  imgInput.onchange = () => { const f = imgInput.files[0]; imgInput.value = ''; if (f) setCover(key, f); };
+  imgInput.onchange = () => { const f = imgInput.files[0]; imgInput.value = ''; if (f) fn(f); };
   imgInput.click();
 }
+function pickCover(key) { pickImage(f => setCover(key, f)); }
 // Cắt ảnh thành hình vuông ở giữa, thu nhỏ còn tối đa 600x600 (JPEG) cho nhẹ.
 async function squareImage(file, size = 600) {
   const url = URL.createObjectURL(file);
@@ -437,13 +528,84 @@ async function setCover(key, file) {
   try {
     const blob = await squareImage(file);
     await dbPut('art', blob, key); dropArtUrl(key); S.artIds.add(key);
+    await coverChanged(key);
     render(); toast('Đã đổi ảnh bìa');
   } catch (e) { toast(e.message || 'Không dùng được ảnh này', 3000); }
 }
+// Ảnh bìa playlist do bạn chọn cũng được đồng bộ (tải lên <tài khoản>/playlists/).
+async function coverChanged(key) {
+  const p = key.startsWith('cu:pl:') && S.playlists.find(x => 'cu:pl:' + x.id === key);
+  if (p) { p.coverPending = true; await touchPlaylist(p); }
+}
+/* ---------------- hồ sơ: tên hiển thị, ảnh đại diện ----------------
+   Ảnh đại diện nằm trong kho "art" (khóa me:avatar). Khi đã đăng nhập, ảnh được tải lên
+   <tài khoản>/profile/avatar-<thời điểm>.jpg và đường dẫn lưu trong hồ sơ Supabase (user_metadata),
+   để máy khác đăng nhập cùng tài khoản cũng thấy. */
+function saveMe() { try { localStorage.setItem('gd_me', JSON.stringify(S.me)); } catch (e) {} }
+function loadMe() { try { S.me = { name: '', avatar: '', got: '', ...JSON.parse(localStorage.getItem('gd_me') || '{}') }; } catch (e) {} }
+function displayName() {
+  if (S.me.name) return S.me.name;
+  const e = Cloud.loggedIn && Cloud.user && Cloud.user.email;
+  return e ? e.split('@')[0] : 'Bạn';
+}
+function avatarHTML(size = 'sm') {
+  if (S.artIds.has('me:avatar')) return artHTML('me:avatar', size + ' round', 'user', 'me');
+  const n = displayName();
+  return `<div class="cover ${size} round initial" style="${grad(n)}">${esc((n[0] || '?').toUpperCase())}</div>`;
+}
+async function changeAvatar(file) {
+  let blob;
+  try { blob = await squareImage(file, 400); } catch (e) { toast(e.message || 'Không dùng được ảnh này', 3000); return; }
+  await dbPut('art', blob, 'me:avatar'); dropArtUrl('me:avatar'); S.artIds.add('me:avatar');
+  render(); toast('Đã đổi ảnh đại diện');
+  if (!Cloud.loggedIn) return;
+  const old = S.me.avatar, path = `${Cloud.user.id}/profile/avatar-${Date.now().toString(36)}.jpg`;
+  try {
+    await Cloud.upload(path, blob, 'image/jpeg');
+    await Cloud.updateProfile({ avatar: path });
+    S.me.avatar = S.me.got = path; saveMe();
+    if (old && old !== path) Cloud.remove([old]).catch(() => {});
+  } catch (e) { toast('Đã đổi trên máy này, nhưng chưa lưu được lên Supabase: ' + e.message, 4000); }
+}
+async function removeAvatar() {
+  await clearCover('me:avatar', true); render();
+  if (Cloud.loggedIn && S.me.avatar) {
+    const old = S.me.avatar;
+    try { await Cloud.updateProfile({ avatar: '' }); Cloud.remove([old]).catch(() => {}); S.me.avatar = S.me.got = ''; }
+    catch (e) { toast('Chưa xóa được trên Supabase: ' + e.message, 3500); }
+  }
+  saveMe(); toast('Đã xóa ảnh đại diện');
+}
+async function renameMe() {
+  const v = await form('Tên hiển thị', [{ name: 'name', label: 'Tên của bạn', value: S.me.name || displayName() }]);
+  if (!v) return;
+  S.me.name = v.name; saveMe(); render();
+  if (Cloud.loggedIn) {
+    try { await Cloud.updateProfile({ name: v.name }); } catch (e) { toast('Chưa lưu được lên Supabase: ' + e.message, 3500); }
+  }
+}
+// Lấy hồ sơ trên Supabase (máy khác có thể đã đổi tên / ảnh).
+async function syncProfile() {
+  let p;
+  try { p = await Cloud.getProfile(); } catch (e) { return; }
+  if (p.name) S.me.name = p.name;
+  S.me.avatar = p.avatar;
+  if (p.avatar && p.avatar !== S.me.got) {
+    try {
+      const b = await Cloud.download(p.avatar);
+      await dbPut('art', b.type ? b : new Blob([b], { type: 'image/jpeg' }), 'me:avatar');
+      dropArtUrl('me:avatar'); S.artIds.add('me:avatar'); S.me.got = p.avatar;
+    } catch (e) {}
+  } else if (!p.avatar && S.me.got) {                       // đã xóa ảnh ở máy khác
+    await clearCover('me:avatar', true); S.me.got = '';
+  }
+  saveMe();
+}
+
 async function clearCover(key, quiet) {
   if (!S.artIds.has(key)) return;
   await dbDel('art', key); S.artIds.delete(key); dropArtUrl(key);
-  if (!quiet) { render(); toast('Đã dùng lại ảnh mặc định'); }
+  if (!quiet) { await coverChanged(key); render(); toast('Đã dùng lại ảnh mặc định'); }
 }
 
 /* ---------------- menu bài hát ---------------- */
@@ -456,7 +618,7 @@ function trackMenu(id, ctx) {
     { label: 'Thêm vào playlist', icon: 'plus', fn: () => addToPlaylistSheet(id) },
   ];
   if (ctx && ctx.playlist) items.push({ label: 'Xóa khỏi playlist này', icon: 'x', fn: async () => {
-    const p = ctx.playlist; p.trackIds = p.trackIds.filter(x => x !== id); await dbPut('playlists', p); render(); } });
+    const p = ctx.playlist; p.trackIds = p.trackIds.filter(x => x !== id); await touchPlaylist(p); render(); } });
   const arts = artistsOf(t);
   items.push({ label: 'Đến nghệ sĩ', icon: 'user', fn: () => {
     if (arts.length === 1) { closePlayer(); go({ v: 'artist', a: arts[0] }); return; }
@@ -474,6 +636,7 @@ function trackMenu(id, ctx) {
 
 /* ---------------- trình phát ---------------- */
 let curUrl = null, curLoadedId = null, retried = false, countedId = null;
+let curStream = false; // bài đang phát bằng link trực tuyến (chưa có trên máy)
 
 // iOS chỉ cho phát âm thanh sau khi người dùng chạm. Ở lần chạm đầu tiên ta "mở khóa"
 // thẻ <audio> bằng một đoạn im lặng, để sau đó app tự phát được (bài tiếp theo, v.v.).
@@ -503,9 +666,25 @@ async function loadTrack(autoplay, startAt = 0) {
   const seq = ++loadSeq;
   let blob = await dbGet('blobs', t.id);
   if (!blob && t.cloud) {
-    // Bài từ Supabase chưa có trên máy: tải về trước rồi mới phát.
+    // Bài từ Supabase chưa có trên máy: phát NGAY bằng link tạm (nghe trực tuyến, trình duyệt chỉ tải phần
+    // đang nghe), đồng thời tải cả bài về máy ở chế độ nền để lần sau phát tức thì và nghe được khi mất mạng.
     if (audio.getAttribute('src') && audio.src !== silentUrl) audio.pause();
     S.needsLoad = true; S.pendingPos = startAt; updatePlayerUI();
+    let link = null;
+    try { link = await Cloud.signUrl(t.cloud.audio); } catch (e) { /* mất mạng / lỗi: thử tải cả bài như cũ */ }
+    if (seq !== loadSeq) return;
+    if (link) {
+      downloadTrack(t).catch(() => {});
+      if (curUrl) URL.revokeObjectURL(curUrl);
+      curUrl = null; curStream = true; curLoadedId = t.id; retried = false; countedId = null;
+      S.needsLoad = false; S.pendingPos = startAt;
+      audio.src = link;
+      const p = autoplay ? audio.play().catch(e => console.warn(e)) : null;
+      updatePlayerUI(); updateMediaSession(); render(); saveState();
+      prepareNext();
+      await p;
+      return;
+    }
     try {
       blob = await downloadTrack(t, (got, total) => {
         if (seq === loadSeq) toast(`Đang tải “${t.title}”` + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000);
@@ -521,17 +700,19 @@ async function loadTrack(autoplay, startAt = 0) {
   if (seq !== loadSeq) return; // người dùng đã chọn bài khác trong lúc chờ
   if (!blob) { toast('Không tìm thấy dữ liệu bài hát'); return; }
   if (curUrl) URL.revokeObjectURL(curUrl);
-  curUrl = URL.createObjectURL(blob); curLoadedId = t.id; retried = false; countedId = null;
+  curUrl = URL.createObjectURL(blob); curStream = false; curLoadedId = t.id; retried = false; countedId = null;
   S.needsLoad = false; S.pendingPos = startAt;
   audio.src = curUrl;
-  if (autoplay) { try { await audio.play(); } catch (e) { console.warn(e); } }
+  // Phát trước, cập nhật giao diện ngay sau đó (không chờ play() xong mới vẽ lại).
+  const p = autoplay ? audio.play().catch(e => console.warn(e)) : null;
   updatePlayerUI(); updateMediaSession(); render(); saveState();
   prepareNext();
+  await p;
 }
 
 function startQueue(ids, i, opts = {}) {
   if (!ids.length) return;
-  S.queue = ids.slice(); S.orig = null; S.qi = i < 0 ? 0 : i; S.from = opts.from || '';
+  S.queue = ids.slice(); S.orig = null; S.qi = i < 0 ? 0 : i; S.from = opts.from || ''; S.autoStart = -1;
   if (opts.shuffle) { S.shuffle = true; S.qi = Math.floor(Math.random() * ids.length); }
   if (S.shuffle) applyShuffle();
   loadTrack(true);
@@ -543,7 +724,7 @@ function applyShuffle() {
   S.queue = id ? [id].concat(rest) : rest; S.qi = id ? 0 : -1;
 }
 function setShuffle(on) {
-  S.shuffle = on;
+  S.shuffle = on; S.autoStart = -1;
   if (S.queue.length) {
     if (on) applyShuffle();
     else if (S.orig) { const id = S.queue[S.qi]; S.queue = S.orig; S.orig = null; S.qi = Math.max(0, S.queue.indexOf(id)); }
@@ -566,7 +747,9 @@ function next(auto) {
   if (auto && S.repeat === 'one') { audio.currentTime = 0; audio.play().catch(() => {}); return; }
   let i;
   if (S.qi < S.queue.length - 1) i = S.qi + 1;
-  else if (S.repeat === 'all' || !auto) i = 0;
+  else if (S.repeat === 'all') i = 0;
+  else if (maybeAutoplay()) i = S.qi + 1;
+  else if (!auto) i = 0;
   else { resumeOnReturn = false; audio.pause(); audio.currentTime = 0; updatePlayerUI(); return; }
   if (switchToPrepared(i)) return;
   S.qi = i;
@@ -589,6 +772,7 @@ function dropPrep(id) {
   prep = null;
 }
 async function prepareNext() {
+  maybeAutoplay();                                         // bài cuối: thêm sẵn bài tương tự để chuyển bài liền mạch
   const id = nextId();
   if (!id || id === curLoadedId) { dropPrep(); return; }
   if (prep && prep.id === id) return;
@@ -605,7 +789,7 @@ function switchToPrepared(i) {
   if (!prep || prep.id !== id) return false;
   const url = prep.url; prep = null;
   if (curUrl) URL.revokeObjectURL(curUrl);
-  curUrl = url; curLoadedId = id; retried = false; countedId = null; loadSeq++;
+  curUrl = url; curStream = false; curLoadedId = id; retried = false; countedId = null; loadSeq++;
   S.qi = i; S.needsLoad = false; S.pendingPos = 0;
   audio.src = url;
   audio.play().catch(() => {});
@@ -619,17 +803,73 @@ function prev() {
   S.qi = S.qi > 0 ? S.qi - 1 : (S.repeat === 'all' ? S.queue.length - 1 : 0);
   loadTrack(true);
 }
-function playNext(id) {
-  if (!cur()) { startQueue([id], 0); return; }
-  S.queue.splice(S.qi + 1, 0, id);
-  if (S.orig) S.orig.push(id);
-  toast('Sẽ phát tiếp theo'); saveState(); prepareNext();
+function playNext(ids) {
+  ids = [].concat(ids);
+  if (!cur()) { startQueue(ids, 0); return; }
+  S.queue.splice(S.qi + 1, 0, ...ids);
+  if (S.autoStart > S.qi) S.autoStart += ids.length;
+  if (S.orig) S.orig.push(...ids);
+  toast(ids.length > 1 ? `Sẽ phát ${ids.length} bài tiếp theo` : 'Sẽ phát tiếp theo'); saveState(); prepareNext();
 }
-function addToQueue(id) {
-  if (!cur()) { startQueue([id], 0); return; }
-  S.queue.push(id); if (S.orig) S.orig.push(id);
-  toast('Đã thêm vào danh sách chờ'); saveState(); prepareNext();
+// Thêm vào cuối phần bạn tự chọn (trước các bài tự động phát), như Spotify.
+function addToQueue(ids) {
+  ids = [].concat(ids);
+  if (!cur()) { startQueue(ids, 0); return; }
+  if (S.autoStart > S.qi) { S.queue.splice(S.autoStart, 0, ...ids); S.autoStart += ids.length; }
+  else S.queue.push(...ids);
+  if (S.orig) S.orig.push(...ids);
+  toast(ids.length > 1 ? `Đã thêm ${ids.length} bài vào danh sách chờ` : 'Đã thêm vào danh sách chờ'); saveState(); prepareNext();
 }
+
+/* ---------------- tự động phát bài tương tự ----------------
+   Hết danh sách chờ (và không bật lặp lại) thì phát tiếp các bài giống những bài vừa nghe, như Spotify: cùng nghệ sĩ
+   trước, rồi cùng album, bài bạn đã thích / nghe nhiều, kèm chút ngẫu nhiên để mỗi lần một khác. Không lặp lại các bài
+   vừa nghe. Mất mạng thì chỉ chọn bài đã có trên máy. Các bài này được thêm SẴN khi bài cuối bắt đầu phát, để chuyển
+   bài liền mạch cả khi khóa màn hình. */
+function similarTracks(n = 10) {
+  const recent = S.queue.slice(Math.max(0, S.qi - 9), S.qi + 1).map(id => S.byId.get(id)).filter(Boolean);
+  if (!recent.length) return [];
+  const wt = new Map(), albums = new Set();
+  recent.forEach((t, k) => {
+    const v = 1 + k / recent.length;                        // bài càng gần đây càng quan trọng
+    for (const a of artistsOf(t)) if (a !== UNKNOWN_ARTIST) wt.set(akey(a), Math.max(wt.get(akey(a)) || 0, v));
+    if (t.album) albums.add(norm(t.album));
+  });
+  const offline = navigator.onLine === false;
+  const can = t => !offline || !t.cloud || S.have.has(t.id);
+  const played = new Set(S.queue.slice(Math.max(0, S.qi - 40)));
+  let pool = S.tracks.filter(t => !played.has(t.id) && can(t));
+  if (pool.length < n) {                                    // thư viện nhỏ: cho nghe lại, trừ vài bài gần nhất
+    const last = new Set(S.queue.slice(Math.max(0, S.qi - 2), S.qi + 1));
+    pool = S.tracks.filter(t => !last.has(t.id) && can(t));
+  }
+  const score = t => {
+    let a = 0; for (const n of artistsOf(t)) a = Math.max(a, wt.get(akey(n)) || 0);
+    return a * 5 + (t.album && albums.has(norm(t.album)) ? 1 : 0) + (t.liked ? 1 : 0) + Math.log1p(t.playCount || 0) * 0.4 + Math.random() * 1.5;
+  };
+  return pool.map(t => [score(t), t.id]).sort((x, y) => y[0] - x[0]).slice(0, n).map(x => x[1]);
+}
+function maybeAutoplay() {
+  if (!S.autoplay || S.repeat !== 'off' || !S.queue.length || S.qi !== S.queue.length - 1) return false;
+  const ids = similarTracks();
+  if (!ids.length) return false;
+  if (S.autoStart < 0 || S.autoStart > S.queue.length) S.autoStart = S.queue.length;
+  S.queue.push(...ids); if (S.orig) S.orig.push(...ids);
+  saveState();
+  return true;
+}
+function setAutoplay(on) {
+  S.autoplay = on;
+  if (!on && S.autoStart >= 0) {                            // bỏ các bài tự thêm chưa phát
+    const from = Math.max(S.autoStart, S.qi + 1), gone = new Set(S.queue.slice(from));
+    S.queue.splice(from);
+    if (S.orig) S.orig = S.orig.filter(id => !gone.has(id) || S.queue.includes(id));
+    S.autoStart = -1;
+  }
+  toast(on ? 'Bật tự động phát bài tương tự' : 'Tắt tự động phát', 1400);
+  saveState(); prepareNext(); updatePlayerUI();
+}
+const playingAuto = () => S.autoStart >= 0 && S.qi >= S.autoStart;
 
 audio.addEventListener('loadedmetadata', () => {
   if (audio.src === silentUrl) return;
@@ -660,14 +900,19 @@ audio.addEventListener('timeupdate', () => {
 });
 audio.addEventListener('error', async () => {
   if (!audio.getAttribute('src') || audio.src === silentUrl || !curLoadedId) return;
-  // Thử tạo lại dữ liệu một lần (đôi khi iOS làm mất liên kết blob).
+  // Thử lại một lần: tạo lại dữ liệu (đôi khi iOS làm mất liên kết blob), hoặc với bài đang nghe trực tuyến
+  // (mạng chập chờn, link tạm hết hạn) thì chuyển sang bản tải về máy.
   if (!retried) {
     retried = true;
+    const id = curLoadedId, pos = audio.currentTime, seq = loadSeq;
     try {
-      const blob = await dbGet('blobs', curLoadedId);
-      const copy = new Blob([await blob.arrayBuffer()], { type: blob.type });
-      const pos = audio.currentTime; if (curUrl) URL.revokeObjectURL(curUrl);
-      curUrl = URL.createObjectURL(copy); S.pendingPos = pos; audio.src = curUrl; audio.play().catch(() => {});
+      let blob = await dbGet('blobs', id);
+      if (!blob && curStream) blob = await downloadTrack(S.byId.get(id));
+      if (seq !== loadSeq || curLoadedId !== id) return;   // đã chuyển bài trong lúc chờ
+      const copy = curStream ? blob : new Blob([await blob.arrayBuffer()], { type: blob.type });
+      if (curUrl) URL.revokeObjectURL(curUrl);
+      curUrl = URL.createObjectURL(copy); curStream = false;
+      S.pendingPos = pos; audio.src = curUrl; audio.play().catch(() => {});
       return;
     } catch (e) {}
   }
@@ -687,14 +932,25 @@ async function updateMediaSession() {
       artwork: art ? [{ src: art, sizes: '512x512' }] : [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
     });
   } catch (e) {}
+  setMediaHandlers();
 }
-if ('mediaSession' in navigator) {
+/* Nút trên màn hình khóa: ⏮ bài trước · ⏯ phát/tạm dừng · ⏭ bài sau.
+   iOS hiện nút tua ±10 giây khi không thấy nút chuyển bài, và có lúc tự xóa các nút đã đăng ký mỗi khi
+   thẻ <audio> đổi nguồn phát. Vì vậy đăng ký lại sau mỗi lần đổi bài / bắt đầu phát, và không đăng ký tua ±10 giây. */
+function setMediaHandlers() {
+  if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession, set = (a, f) => { try { ms.setActionHandler(a, f); } catch (e) {} };
+  set('seekbackward', null); set('seekforward', null);
   set('play', () => togglePlay()); set('pause', () => { resumeOnReturn = false; audio.pause(); });
+  set('stop', null);
   set('previoustrack', () => prev()); set('nexttrack', () => next(false));
   set('seekto', d => { if (d.seekTime != null) audio.currentTime = d.seekTime; });
-  set('seekbackward', null); set('seekforward', null);
-  audio.addEventListener('play', () => { if (audio.src !== silentUrl) ms.playbackState = 'playing'; });
+}
+if ('mediaSession' in navigator) {
+  const ms = navigator.mediaSession;
+  setMediaHandlers();
+  audio.addEventListener('loadedmetadata', setMediaHandlers);
+  audio.addEventListener('play', () => { if (audio.src !== silentUrl) { ms.playbackState = 'playing'; setMediaHandlers(); } });
   audio.addEventListener('pause', () => { ms.playbackState = 'paused'; });
 }
 
@@ -734,18 +990,22 @@ function updatePlayerUI() {
   $('#plArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="plArt" class="cover');
   ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
   $('#plTitle').textContent = t.title; $('#plArtist').textContent = t.artist;
-  $('#plFrom').textContent = S.from || t.album || 'Thư viện';
+  $('#plFrom').textContent = playingAuto() ? 'Tự động phát · bài tương tự' : S.from || t.album || 'Thư viện';
   $('#plLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#plLike').classList.toggle('on', !!t.liked);
   $('#bPlay').innerHTML = ic(playing ? 'pause' : 'play');
   $('#bShuf').classList.toggle('on', S.shuffle);
   $('#bRep').innerHTML = ic(S.repeat === 'one' ? 'repeat1' : 'repeat'); $('#bRep').classList.toggle('on', S.repeat !== 'off');
-  const g = GRADS[hash(t.album || t.title) % GRADS.length];
-  $('#player').style.setProperty('--pc', g[0] + '66');
+  tintPlayer(t);
   updateProgress();
   document.querySelectorAll('.row[data-id]').forEach(r => { const el = r.querySelector('.t'); if (el) el.classList.toggle('on', r.dataset.id === t.id); });
+  // Chỉ tìm lời khi trình phát đang mở (đóng trình phát thì không gửi gì tới LRCLIB khi chuyển bài).
+  if (Lyrics.open && Lyrics.id !== t.id && player.classList.contains('open')) showLyrics();
 }
 const player = $('#player');
-function openPlayer() { if (!cur()) return; player.classList.add('open'); player.setAttribute('aria-hidden', 'false'); }
+function openPlayer() {
+  if (!cur()) return; player.classList.add('open'); player.setAttribute('aria-hidden', 'false');
+  if (Lyrics.open) { if (Lyrics.id !== cur().id) showLyrics(); else syncLyrics(true); lyricsLoop(); }
+}
 function closePlayer() { player.classList.remove('open'); player.setAttribute('aria-hidden', 'true'); }
 
 $('#mini').addEventListener('click', e => {
@@ -762,6 +1022,7 @@ $('#bPrev').onclick = prev;
 $('#bShuf').onclick = () => setShuffle(!S.shuffle);
 $('#bRep').onclick = cycleRepeat;
 $('#bQueue').onclick = showQueue;
+$('#bLyr').onclick = () => toggleLyrics();
 $('#bTimer').onclick = timerMenu;
 // vuốt xuống để đóng trình phát
 (() => {
@@ -777,19 +1038,108 @@ $('#bTimer').onclick = timerMenu;
 })();
 
 function showQueue() {
-  const rows = S.queue.map((id, i) => ({ id, i })).filter(x => x.i >= S.qi).slice(0, 150);
-  const html = `<div class="sheet"><div class="grab"></div><div class="title">Danh sách chờ</div>` +
-    rows.map(({ id, i }) => { const t = S.byId.get(id); if (!t) return '';
-      return `<div class="qrow" data-qi="${i}">${coverHTML(t, 'sm')}<div class="meta"><div class="t ${i === S.qi ? 'on' : ''}">${esc(t.title)}</div><div class="s">${i === S.qi ? 'Đang phát · ' : ''}${esc(t.artist)}</div></div>${i === S.qi ? '' : `<button class="icbtn" data-rm="${i}">${ic('x')}</button>`}</div>`; }).join('') +
-    (rows.length <= 1 ? '<p>Không còn bài nào tiếp theo.</p>' : '') + '</div>';
+  const keep = overlay.querySelector('.sheet.queue');
+  const scroll = keep ? keep.scrollTop : 0;
+  const A = S.autoStart > S.qi ? S.autoStart : S.autoStart >= 0 && S.qi >= S.autoStart ? S.qi + 1 : S.queue.length;
+  const row = i => {
+    const t = S.byId.get(S.queue[i]); if (!t) return '';
+    const now = i === S.qi;
+    return `<div class="qrow ${now ? 'now' : ''}" data-qi="${i}">${coverHTML(t, 'sm')}<div class="meta"><div class="t ${now ? 'on' : ''}">${esc(t.title)}</div>` +
+      `<div class="s">${esc(t.artist)}</div></div>${now ? '' : `<button class="icbtn rm" data-rm="${i}" aria-label="Bỏ khỏi danh sách chờ">${ic('x')}</button>` +
+      `<span class="handle" aria-label="Kéo để đổi thứ tự">${ic('drag')}</span>`}</div>`;
+  };
+  const upto = Math.min(S.queue.length, S.qi + 200), manual = [], auto = [];
+  for (let i = S.qi + 1; i < upto; i++) (i >= A && S.autoStart >= 0 ? auto : manual).push(i);
+  let html = `<div class="sheet queue"><div class="grab"></div><div class="title">Danh sách chờ</div>`;
+  if (S.qi >= 0) html += `<div class="qh">Đang phát</div>` + row(S.qi);
+  html += `<div class="qlist">`;
+  if (manual.length) html += `<div class="qh">Tiếp theo${S.from && !playingAuto() ? ' · ' + esc(S.from) : ''}</div>` + manual.map(row).join('');
+  if (auto.length) html += `<div class="qh">Tự động phát · bài tương tự</div>` + auto.map(row).join('');
+  html += `</div>`;
+  if (!manual.length && !auto.length) html += '<p>Không còn bài nào tiếp theo.</p>';
+  html += `<button class="it toggle" data-auto><span>Tự động phát<small>Hết danh sách thì phát tiếp bài tương tự</small></span>` +
+    `<span class="sw ${S.autoplay ? 'on' : ''}" role="switch" aria-checked="${S.autoplay}"></span></button></div>`;
   openOverlay(html);
-  overlay.querySelector('.sheet').addEventListener('click', e => {
+  const sh = overlay.querySelector('.sheet'); sh.scrollTop = scroll;
+  sortable(sh.querySelector('.qlist'), '.qrow', (f, t) => {
+    const items = [...sh.querySelectorAll('.qlist .qrow')].map(x => +x.dataset.qi);
+    moveInQueue(items[f], items[t]); showQueue();
+  });
+  sh.addEventListener('click', e => {
+    if (e.target.closest('.handle')) return;
+    if (e.target.closest('[data-auto]')) { setAutoplay(!S.autoplay); showQueue(); return; }
     const rm = e.target.closest('[data-rm]');
-    if (rm) { const i = +rm.dataset.rm; const id = S.queue[i]; S.queue.splice(i, 1);
-      if (S.orig) { const k = S.orig.indexOf(id); if (k >= 0) S.orig.splice(k, 1); }
-      saveState(); prepareNext(); showQueue(); return; }
+    if (rm) { removeFromQueue(+rm.dataset.rm); showQueue(); return; }
     const r = e.target.closest('[data-qi]');
     if (r && +r.dataset.qi !== S.qi) { S.qi = +r.dataset.qi; closeOverlay(); loadTrack(true); }
+  });
+}
+function removeFromQueue(i) {
+  if (i <= S.qi || i >= S.queue.length) return;
+  const [id] = S.queue.splice(i, 1);
+  if (S.orig) { const k = S.orig.indexOf(id); if (k >= 0) S.orig.splice(k, 1); }
+  if (i < S.autoStart) S.autoStart--;
+  if (S.autoStart >= S.queue.length) S.autoStart = -1;
+  saveState(); prepareNext();
+}
+// Chuyển bài ở vị trí f tới vị trí t (vị trí sau khi chuyển) trong phần chưa phát của danh sách chờ.
+function moveInQueue(f, t) {
+  if (f === t || f <= S.qi || t <= S.qi || f >= S.queue.length || t >= S.queue.length) return;
+  const [id] = S.queue.splice(f, 1); S.queue.splice(t, 0, id);
+  const A = S.autoStart;
+  if (A >= 0) { if (f < A && t >= A) S.autoStart--; else if (f >= A && t < A) S.autoStart++; }
+  if (S.autoStart >= S.queue.length) S.autoStart = -1;      // không còn bài tự động phát nào
+  saveState(); prepareNext();
+}
+
+/* ---------------- kéo thả để sắp xếp ----------------
+   Giữ biểu tượng ≡ rồi kéo lên / xuống (chuột, ngón tay, bút: Pointer Events). Kéo gần mép thì tự cuộn.
+   onDrop(từ, tới): vị trí trong danh sách các mục, "tới" là vị trí sau khi thả. */
+function scrollParent(el) {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if (o === 'auto' || o === 'scroll') return p;
+  }
+  return document.scrollingElement || document.documentElement;
+}
+function sortable(list, itemSel, onDrop) {
+  if (!list) return;
+  list.addEventListener('pointerdown', e => {
+    const h = e.target.closest('.handle');
+    if (!h || !list.contains(h) || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const el = h.closest(itemSel); if (!el) return;
+    e.preventDefault();
+    const items = [...list.querySelectorAll(itemSel)], from = items.indexOf(el);
+    const sc = scrollParent(list), s0 = sc.scrollTop, H = el.offsetHeight;
+    const mids = items.map(x => { const r = x.getBoundingClientRect(); return r.top + r.height / 2 + s0; });
+    let to = from, y = e.clientY, raf = 0;
+    el.classList.add('dragging'); list.classList.add('sorting');
+    const place = () => {
+      const dy = y - e.clientY + (sc.scrollTop - s0);
+      el.style.transform = `translateY(${dy}px)`;
+      const c = mids[from] + dy;
+      to = 0; for (let i = 0; i < items.length; i++) if (i !== from && mids[i] < c) to++;
+      items.forEach((x, i) => {
+        if (i === from) return;
+        const j = i < from ? i : i - 1;
+        x.style.transform = i < from && j >= to ? `translateY(${H}px)` : i > from && j < to ? `translateY(${-H}px)` : '';
+      });
+    };
+    const edge = () => {
+      const r = sc.getBoundingClientRect(), v = y < r.top + 56 ? -10 : y > r.bottom - 56 ? 10 : 0;
+      if (v) { const b = sc.scrollTop; sc.scrollTop += v; if (sc.scrollTop !== b) place(); }
+      raf = requestAnimationFrame(edge);
+    };
+    const move = ev => { if (ev.pointerId === e.pointerId) { y = ev.clientY; place(); } };
+    const end = ev => {
+      if (ev.pointerId !== e.pointerId) return;
+      cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+      items.forEach(x => { x.style.transform = ''; }); el.classList.remove('dragging'); list.classList.remove('sorting');
+      if (ev.type === 'pointerup' && to !== from) onDrop(from, to);
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+    raf = requestAnimationFrame(edge);
   });
 }
 
@@ -826,11 +1176,117 @@ function updateTimerTxt() {
 }
 setInterval(updateTimerTxt, 20000);
 
+/* ---------------- lời bài hát (LRCLIB) ----------------
+   Lấy từ lrclib.net (miễn phí, không cần tài khoản), CHỈ khi bạn mở phần lời: gửi đi tên bài, nghệ sĩ (không gửi
+   gì khác, không cookie). Lời đã tải được lưu trên máy (kho "lyrics") để lần sau xem offline;
+   không tìm thấy thì 3 ngày sau mới tìm lại (hoặc bấm "Tìm lại"). */
+const Lyrics = { api: 'https://lrclib.net/api', open: false, id: null, lines: null, idx: -1, holdUntil: 0, raf: 0 };
+const LYR_MAX = 200000;
+async function fetchJSON(url, ms = 12000) {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ac.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('máy chủ lời bài hát lỗi ' + r.status);
+    const txt = await r.text();
+    if (txt.length > 5e6) throw new Error('dữ liệu quá lớn');
+    return JSON.parse(txt);
+  } catch (e) { throw new Error(e.name === 'AbortError' ? 'hết thời gian chờ' : e.message || 'lỗi mạng'); }
+  finally { clearTimeout(tm); }
+}
+async function findLyrics(t) {
+  const arts = artistsOf(t).filter(a => a !== UNKNOWN_ARTIST);
+  const want = { title: t.title, artists: arts, duration: t.duration };
+  const tries = arts.length ? [{ track_name: t.title, artist_name: arts[0] }, { q: t.title + ' ' + arts[0] }] : [{ track_name: t.title }];
+  for (const q of tries) {
+    const best = bestLyrics(await fetchJSON(`${Lyrics.api}/search?${new URLSearchParams(q)}`), want);
+    if (best) return best;
+  }
+  return null;
+}
+async function getLyrics(t, force) {
+  if (!force) {
+    const c = await dbGet('lyrics', t.id);
+    if (c && (c.found || Date.now() - c.at < 3 * 86400000)) return c;
+  }
+  const b = await findLyrics(t);
+  const str = v => typeof v === 'string' ? v.slice(0, LYR_MAX) : '';
+  const rec = b ? { found: true, at: Date.now(), synced: str(b.syncedLyrics), plain: str(b.plainLyrics), instrumental: !!b.instrumental }
+    : { found: false, at: Date.now() };
+  if (S.byId.get(t.id) === t) await dbPut('lyrics', rec, t.id);
+  return rec;
+}
+function toggleLyrics(on = !Lyrics.open) {
+  Lyrics.open = on;
+  player.classList.toggle('lyr', on); $('#bLyr').classList.toggle('on', on);
+  if (on) { showLyrics(); lyricsLoop(); }
+}
+async function showLyrics(force) {
+  const t = cur(), box = $('#lyr');
+  if (!t) return;
+  Lyrics.id = t.id; Lyrics.lines = null; Lyrics.idx = -1; Lyrics.holdUntil = 0;
+  const msg = (m, retry) => `<div class="lmsg"><p>${esc(m)}</p>${retry ? `<button class="btn" data-lyr="retry">${ic('sync')} Tìm lại</button>` : ''}</div>`;
+  box.innerHTML = msg('Đang tìm lời bài hát…'); box.scrollTop = 0;
+  let rec;
+  try { rec = await getLyrics(t, force); }
+  catch (e) { if (Lyrics.id === t.id) box.innerHTML = msg(`Không tải được lời bài hát (${e.message}). Lần đầu xem lời cần có mạng.`, true); return; }
+  if (Lyrics.id !== t.id) return;                          // đã chuyển bài
+  const lines = rec.synced ? parseLRC(rec.synced) : [];
+  const src = '<p class="lsrc">Lời bài hát: LRCLIB</p>';
+  if (lines.length) {
+    Lyrics.lines = lines;
+    box.innerHTML = lines.map((x, i) => `<p class="ln" data-li="${i}">${esc(x.l) || '♪'}</p>`).join('') + src;
+    syncLyrics(true);
+  } else if (rec.plain) {
+    box.innerHTML = '<p class="lnote">Lời chưa có mốc thời gian</p>' +
+      rec.plain.split(/\r?\n/).map(l => `<p class="ln plain">${esc(l.trim()) || '&nbsp;'}</p>`).join('') + src;
+  } else box.innerHTML = msg(rec.instrumental ? 'Bài này là nhạc không lời.' : 'Chưa tìm thấy lời cho bài này.', !rec.instrumental);
+}
+// Tô sáng dòng đang hát và cuộn tới đó (trừ khi bạn vừa tự cuộn xem lời).
+function syncLyrics(jump) {
+  const t = cur();
+  if (!Lyrics.open || !Lyrics.lines || !t || Lyrics.id !== t.id) return;
+  const real = !S.needsLoad && audio.src !== silentUrl && !!audio.getAttribute('src');
+  const i = lyricIndex(Lyrics.lines, real ? audio.currentTime : S.pendingPos);
+  if (i === Lyrics.idx && !jump) return;
+  const box = $('#lyr'), prevI = Lyrics.idx;
+  Lyrics.idx = i;
+  box.querySelectorAll('.ln').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
+  if (!jump && (Date.now() < Lyrics.holdUntil || !player.classList.contains('open'))) return;
+  const el = box.querySelector(`.ln[data-li="${Math.max(0, i)}"]`);
+  if (el) box.scrollTo({ top: Math.max(0, el.offsetTop - box.clientHeight * 0.33), behavior: jump || Math.abs(i - prevI) > 3 ? 'auto' : 'smooth' });
+}
+function lyricsLoop() {
+  if (Lyrics.raf) return;
+  const step = () => {
+    if (!Lyrics.open || !player.classList.contains('open')) { Lyrics.raf = 0; return; }
+    syncLyrics(); Lyrics.raf = requestAnimationFrame(step);
+  };
+  Lyrics.raf = requestAnimationFrame(step);
+}
+(() => {
+  const box = $('#lyr');
+  const hold = () => { Lyrics.holdUntil = Date.now() + 3500; };
+  box.addEventListener('wheel', hold, { passive: true });
+  box.addEventListener('touchmove', hold, { passive: true });
+  box.addEventListener('click', e => {
+    if (e.target.closest('[data-lyr="retry"]')) { showLyrics(true); return; }
+    const ln = e.target.closest('.ln[data-li]');
+    if (!ln || !Lyrics.lines) return;
+    const t = Lyrics.lines[+ln.dataset.li].t;               // chạm một dòng: tua tới dòng đó
+    Lyrics.holdUntil = 0;
+    if (S.needsLoad) { S.pendingPos = t; loadTrack(true, t); return; }
+    audio.currentTime = t; if (audio.paused) audio.play().catch(() => {});
+    syncLyrics(true);
+  });
+})();
+
 /* ---------------- lưu / khôi phục trạng thái ---------------- */
 function saveState() {
   try {
     localStorage.setItem('gd_state', JSON.stringify({ queue: S.queue, orig: S.orig, qi: S.qi, shuffle: S.shuffle,
-      repeat: S.repeat, from: S.from, pos: S.needsLoad ? S.pendingPos : (audio.currentTime || 0), sort: S.sort }));
+      repeat: S.repeat, from: S.from, pos: S.needsLoad ? S.pendingPos : (audio.currentTime || 0), sort: S.sort,
+      autoplay: S.autoplay, autoId: S.autoStart >= 0 ? S.queue[S.autoStart] || null : null }));
   } catch (e) {}
 }
 function restoreState() {
@@ -841,6 +1297,7 @@ function restoreState() {
     const curId = (st.queue || [])[st.qi];
     S.queue = (st.queue || []).filter(ok); S.orig = st.orig ? st.orig.filter(ok) : null;
     S.qi = S.queue.indexOf(curId);
+    S.autoplay = st.autoplay !== false; S.autoStart = st.autoId ? S.queue.indexOf(st.autoId) : -1;
     if (S.qi >= 0) { S.needsLoad = true; S.pendingPos = st.pos || 0; }
   } catch (e) {}
 }
@@ -962,6 +1419,145 @@ async function clearArtistImages() {
   S.artistImg = new Map(); localStorage.removeItem('gd_artists');
 }
 
+/* ---------------- đồng bộ playlist và bài đã thích ----------------
+   Mỗi thay đổi trên máy này được đánh dấu "chưa gửi" (playlist: p.dirty, bài: t.likeDirty) rồi gửi lên Supabase
+   sau 1,5 giây (gộp nhiều thay đổi liền nhau), hoặc ở lần đồng bộ sau nếu đang mất mạng. Khi đồng bộ: gửi thay đổi
+   của máy này trước, rồi mới lấy bản trên Supabase, nên không mất thay đổi nào làm lúc offline.
+   Playlist bị xóa được ghi nhớ trong gd_plDel cho tới khi xóa được trên máy chủ. */
+const PL_ID = /^[0-9A-Za-z_-]{1,64}$/;
+const pushingPl = new Set();
+const loadPlDel = () => { try { const a = JSON.parse(localStorage.getItem('gd_plDel') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+const savePlDel = a => { try { if (a.length) localStorage.setItem('gd_plDel', JSON.stringify(a)); else localStorage.removeItem('gd_plDel'); } catch (e) {} };
+async function touchPlaylist(p) {
+  p.dirty = (p.dirty || 0) + 1;
+  if (S.playlists.includes(p)) await dbPut('playlists', p);
+  queuePush();
+}
+let pushT = null, pushChain = Promise.resolve();
+function queuePush(ms = 1500) {
+  if (!Cloud.ready || !Cloud.loggedIn) return;
+  clearTimeout(pushT);
+  pushT = setTimeout(() => pushChanges().catch(e => { if (e.code === 'session_expired') toast('Phiên đăng nhập đã hết hạn. Vào Thư viện → ☁ để đăng nhập lại.', 4000); }), ms);
+}
+// Chạy lần lượt (không bao giờ hai lần gửi cùng lúc).
+function pushChanges() {
+  const run = pushChain.then(doPush, doPush);
+  pushChain = run.catch(() => {});
+  return run;
+}
+async function doPush() {
+  if (!Cloud.ready || !Cloud.loggedIn) return;
+  await pushLikes();
+  await pushPlaylists();
+}
+// Supabase chưa chạy setup.sql mới (chưa có cột liked / bảng playlists): giữ thay đổi trên máy, lần đồng bộ sau gửi lại.
+async function pushLikes() {
+  for (const t of S.tracks.filter(x => x.cloud && x.likeDirty)) {
+    const v = !!t.liked;
+    try { await Cloud.setLike(t.id, t.liked, t.likedAt); }
+    catch (e) {
+      if (!Cloud.features.likes) return;
+      if (e.status === 0 || e.status === 401) throw e;
+      console.warn('setLike', e); continue;
+    }
+    if (!!t.liked === v && S.byId.get(t.id) === t) { t.likeDirty = false; await saveTrack(t); }
+  }
+}
+async function pushPlaylists() {
+  try { await pushPlaylistsNow(); }
+  catch (e) { if (Cloud.features.playlists) throw e; }
+}
+async function pushPlaylistsNow() {
+  for (const d of loadPlDel()) {
+    await Cloud.deletePlaylist(d.id);
+    if (d.cover) Cloud.remove([d.cover]).catch(() => {});
+    savePlDel(loadPlDel().filter(x => x.id !== d.id));
+  }
+  for (const p of S.playlists.filter(x => x.dirty)) {
+    const ver = p.dirty, pend = !!p.coverPending, old = p.cover || null;
+    let cover = old, uploaded = false;
+    pushingPl.add(p.id);
+    try {
+      if (pend) {                                          // ảnh bìa mới (hoặc đã bỏ ảnh bìa)
+        const blob = S.artIds.has('cu:pl:' + p.id) ? await dbGet('art', 'cu:pl:' + p.id) : null;
+        cover = null;
+        if (blob) {
+          cover = `${Cloud.user.id}/playlists/${p.id}-${Date.now().toString(36)}.jpg`;
+          await Cloud.upload(cover, blob, 'image/jpeg'); uploaded = true;
+        }
+      }
+      await Cloud.savePlaylist({ ...p, cover });
+    } catch (e) {
+      if (uploaded) Cloud.remove([cover]).catch(() => {});
+      if (e.status === 0 || e.status === 401 || !Cloud.features.playlists) throw e;
+      console.warn('savePlaylist', e); continue;           // dữ liệu bị máy chủ từ chối: bỏ qua playlist này
+    } finally { pushingPl.delete(p.id); }
+    p.cover = cover; p.synced = true;
+    if (pend) p.coverGot = cover;
+    if (p.dirty === ver) { p.dirty = 0; p.coverPending = false; }
+    if (old && old !== cover) Cloud.remove([old]).catch(() => {});
+    if (S.playlists.includes(p)) await dbPut('playlists', p);
+    else { savePlDel(loadPlDel().concat({ id: p.id, cover })); queuePush(); }   // bị xóa trong lúc đang gửi
+  }
+}
+// Lấy playlist trên Supabase. Trả về true nếu có thay đổi trên máy này.
+async function pullPlaylists() {
+  let rows;
+  try { rows = await Cloud.listPlaylists(); }
+  catch (e) { if (!Cloud.features.playlists) return false; throw e; }
+  const dels = new Set(loadPlDel().map(d => d.id)), folder = Cloud.user.id + '/playlists/', seen = new Set();
+  let changed = false;
+  for (const r of rows) {
+    if (!r || typeof r.id !== 'string' || !PL_ID.test(r.id) || typeof r.name !== 'string' || !r.name || !Array.isArray(r.track_ids)) continue;
+    seen.add(r.id);
+    if (dels.has(r.id)) continue;                          // vừa xóa trên máy này, chưa kịp xóa trên máy chủ
+    const name = r.name.slice(0, PL_NAME_MAX), trackIds = r.track_ids.filter(x => typeof x === 'string' && PL_ID.test(x));
+    const cover = typeof r.cover_path === 'string' && r.cover_path.startsWith(folder) && !r.cover_path.includes('..') ? r.cover_path : null;
+    let p = S.playlists.find(x => x.id === r.id);
+    if (!p) {
+      p = { id: r.id, name, trackIds, createdAt: Date.parse(r.created_at) || Date.now(), synced: true, dirty: 0, cover, coverGot: null };
+      S.playlists.push(p); await dbPut('playlists', p); changed = true;
+    } else if (!p.dirty) {                                 // máy này không sửa gì: lấy bản trên máy chủ
+      if (p.name !== name || p.trackIds.join() !== trackIds.join() || (p.cover || null) !== cover || !p.synced) {
+        Object.assign(p, { name, trackIds, cover, synced: true }); await dbPut('playlists', p); changed = true;
+      }
+    } else if (!p.synced) { p.synced = true; await dbPut('playlists', p); }
+  }
+  for (const p of S.playlists.slice()) {                   // đã bị xóa trên máy khác
+    if (p.synced && !p.dirty && !seen.has(p.id)) {
+      S.playlists = S.playlists.filter(x => x !== p);
+      await dbDel('playlists', p.id); await clearCover('cu:pl:' + p.id, true); changed = true;
+    }
+  }
+  S.playlists.sort((a, b) => a.createdAt - b.createdAt);
+  for (const p of S.playlists) {                           // ảnh bìa tự chọn
+    if (!p.synced || p.dirty || p.coverPending || (p.cover || null) === (p.coverGot || null)) continue;
+    try {
+      if (p.cover) {
+        const b = await Cloud.download(p.cover);
+        if (!S.playlists.includes(p) || p.dirty || p.coverPending) continue;
+        await dbPut('art', b.type ? b : new Blob([b], { type: 'image/jpeg' }), 'cu:pl:' + p.id);
+        dropArtUrl('cu:pl:' + p.id); S.artIds.add('cu:pl:' + p.id);
+      } else await clearCover('cu:pl:' + p.id, true);
+      p.coverGot = p.cover || null; await dbPut('playlists', p); changed = true;
+    } catch (e) { if (e.status === 0) break; }
+  }
+  return changed;
+}
+// Đăng xuất: playlist của tài khoản rời khỏi máy (đăng nhập lại là có). Playlist có thay đổi chưa gửi được thì giữ lại.
+async function forgetAccountPlaylists() {
+  for (const p of S.playlists.slice()) {
+    if (p.synced && !p.dirty) {
+      S.playlists = S.playlists.filter(x => x !== p);
+      await dbDel('playlists', p.id); await clearCover('cu:pl:' + p.id, true);
+    } else if (p.synced || p.cover) {
+      Object.assign(p, { synced: false, cover: null, coverGot: null, coverPending: S.artIds.has('cu:pl:' + p.id), dirty: p.dirty || 1 });
+      await dbPut('playlists', p);
+    }
+  }
+  savePlDel([]);
+}
+
 let lastSync = +localStorage.getItem('gd_lastSync') || 0;
 async function syncCloud({ quiet = false } = {}) {
   if (!Cloud.ready || !Cloud.loggedIn) return null;
@@ -970,18 +1566,27 @@ async function syncCloud({ quiet = false } = {}) {
     const res = { added: 0, updated: 0, removed: 0 };
     setSyncIcon(true);
     try {
+      await pushChanges();                                 // gửi thay đổi của máy này trước (kể cả làm lúc mất mạng)
       const rows = await Cloud.listTracks();
+      const likes = Cloud.features.likes;
       const seen = new Set(), covers = [];
+      const mine = p => typeof p === 'string' && p.startsWith(Cloud.user.id + '/') && !p.includes('..');
       for (const r of rows) {
+        if (!r.id || !mine(r.audio_path) || (r.cover_path && !mine(r.cover_path))) continue;   // dữ liệu lạ: bỏ qua
         seen.add(r.id);
         const meta = { title: r.title || 'Không tên', artist: r.artist || 'Nghệ sĩ không rõ', album: r.album || '',
           track: r.track_no || 0, duration: r.duration || 0, size: r.size || 0 };
         const cloud = { audio: r.audio_path, cover: r.cover_path || null, sha: r.sha256, mime: r.mime };
+        const liked = likes && !!r.liked, likedAt = liked ? Date.parse(r.liked_at) || 0 : 0;
         let t = S.byId.get(r.id);
         if (!t) {
-          t = { id: r.id, ...meta, addedAt: Date.parse(r.created_at) || Date.now(), playCount: 0, lastPlayed: 0, liked: false, cloud };
+          t = { id: r.id, ...meta, addedAt: Date.parse(r.created_at) || Date.now(), playCount: 0, lastPlayed: 0, liked, likedAt, cloud };
           await saveTrack(t); addTrackToState(t); res.added++;
         } else {
+          // Thích / bỏ thích ở máy khác. Máy này có thay đổi chưa gửi được thì giữ của máy này.
+          if (likes && !t.likeDirty && (!!t.liked !== liked || (t.likedAt || 0) !== likedAt)) {
+            t.liked = liked; t.likedAt = likedAt; await saveTrack(t); res.liked = (res.liked || 0) + 1;
+          }
           // File đổi khi nội dung đổi, hoặc khi đường dẫn trên kho đổi (mỗi phiên bản file nằm ở một đường dẫn mới).
           const fileChanged = !t.cloud || t.cloud.sha !== cloud.sha || t.cloud.audio !== cloud.audio;
           const coverChanged = !t.cloud || t.cloud.cover !== cloud.cover || fileChanged;
@@ -989,17 +1594,21 @@ async function syncCloud({ quiet = false } = {}) {
           if (fileChanged) dropPrep(t.id);
           if (fileChanged && S.have.has(t.id)) { await dbDel('blobs', t.id); S.have.delete(t.id); } // bản cũ: tải lại khi phát
           if (coverChanged && S.artIds.has(t.id)) { await dbDel('art', t.id); S.artIds.delete(t.id); dropArtUrl(t.id); }
+          if (fileChanged || metaChanged) await dbDel('lyrics', t.id);   // tìm lại lời theo tên mới
           if (fileChanged || coverChanged || metaChanged) { Object.assign(t, meta, { cloud }); await saveTrack(t); res.updated++; }
         }
         if (cloud.cover && !S.artIds.has(t.id)) covers.push(t);
       }
       for (const t of S.tracks.filter(x => x.cloud && !seen.has(x.id))) { await removeLocal(t.id); res.removed++; }
       if (res.removed) saveState();
+      if (await pullPlaylists()) res.playlists = true;
       render(); updatePlayerUI();
       await fetchCovers(covers);
       await syncArtistImages();
+      await syncProfile();
       lastSync = Date.now(); localStorage.setItem('gd_lastSync', String(lastSync));
-      const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`].filter(Boolean);
+      const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`,
+        res.playlists && 'playlist', res.liked && 'bài đã thích'].filter(Boolean);
       if (parts.length) toast('Đã đồng bộ: ' + parts.join(', '), 3000);
       else if (!quiet) toast('Thư viện đã mới nhất');
       return res;
@@ -1056,12 +1665,22 @@ async function login(error = '') {
   render(); await syncCloud();
   return true;
 }
-async function logout() {
+async function logout(everywhere = false) {
   const n = S.tracks.filter(t => t.cloud).length;
-  if (!await confirmBox('Đăng xuất?', `${n} bài từ máy tính sẽ được gỡ khỏi iPhone này (vẫn còn trên Supabase, đăng nhập lại là có). Nhạc bạn nhập bằng nút + vẫn giữ nguyên.`, 'Đăng xuất')) return;
-  await Cloud.logout();
-  for (const t of S.tracks.filter(x => x.cloud)) await removeLocal(t.id);
+  const msg = `${n} bài từ máy tính và các playlist đã đồng bộ sẽ được gỡ khỏi máy này (vẫn còn trên Supabase, đăng nhập lại là có). Nhạc bạn nhập bằng nút + vẫn giữ nguyên.`;
+  if (!await confirmBox(everywhere ? 'Đăng xuất khỏi mọi thiết bị?' : 'Đăng xuất?',
+    everywhere ? 'Mọi máy đang đăng nhập tài khoản này (kể cả máy bị mất) sẽ bị đăng xuất. ' + msg : msg, 'Đăng xuất')) return;
+  try { await pushChanges(); } catch (e) { /* mất mạng: playlist chưa gửi được vẫn được giữ lại trên máy */ }
+  try { await Cloud.logout(everywhere); }
+  catch (e) { toast('Chưa đăng xuất được các thiết bị khác: ' + e.message + '. Hãy thử lại khi có mạng.', 4500); return; }
+  clearTimeout(pushT);
+  // Playlist giữ lại (có thay đổi chưa gửi) vẫn giữ mã các bài từ máy tính: đăng nhập lại là bài hiện lại,
+  // và lần gửi sau không làm mất bài khỏi playlist trên Supabase.
+  await forgetAccountPlaylists();
+  for (const t of S.tracks.filter(x => x.cloud)) await removeLocal(t.id, false, true);
   await clearArtistImages();
+  if (S.me.got) await clearCover('me:avatar', true);         // ảnh đại diện của tài khoản: không giữ sau khi đăng xuất
+  S.me = { name: '', avatar: '', got: '' }; localStorage.removeItem('gd_me');
   lastSync = 0; localStorage.removeItem('gd_lastSync');
   saveState(); updatePlayerUI(); render(); toast('Đã đăng xuất');
 }
@@ -1071,8 +1690,10 @@ function cloudMenu() {
   const cl = S.tracks.filter(t => t.cloud), missing = cl.filter(t => !S.have.has(t.id));
   const mb = missing.reduce((a, t) => a + (t.size || 0), 0) / 1048576;
   const when = lastSync ? new Date(lastSync).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : 'chưa';
+  const old = !Cloud.features.likes || !Cloud.features.playlists;
   const head = `<div class="title">Nhạc từ máy tính</div><p class="muted" style="padding:0 4px 8px">${esc(Cloud.user.email || '')}<br>
-    ${cl.length} bài · ${cl.length - missing.length} bài đã tải về máy · đồng bộ lần cuối: ${when}</p>`;
+    ${cl.length} bài · ${cl.length - missing.length} bài đã tải về máy · đồng bộ lần cuối: ${when}</p>` +
+    (old ? `<p class="warn">Playlist và bài đã thích chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.</p>` : '');
   const items = [{ label: S.syncing ? 'Đang đồng bộ…' : 'Đồng bộ ngay', icon: 'sync', fn: () => syncCloud() }];
   if (dlAll) items.push({ label: 'Dừng tải', icon: 'x', fn: downloadAll });
   else if (missing.length) items.push({ label: `Tải tất cả để nghe offline (${missing.length} bài, ${mb.toFixed(0)} MB)`, icon: 'download', fn: downloadAll });
@@ -1102,9 +1723,10 @@ function cloudMenu() {
 
 /* ---------------- điều hướng ---------------- */
 function route() { return S.stack.length ? S.stack[S.stack.length - 1] : { v: S.tab }; }
-function go(r) { S.stack.push(r); render(); $('#view').scrollTop = 0; }
-function back() { S.stack.pop(); render(); }
+function go(r) { S.sel = null; S.stack.push(r); render(); $('#view').scrollTop = 0; }
+function back() { S.sel = null; S.stack.pop(); render(); }
 function setTab(tab) {
+  S.sel = null;
   if (S.tab === tab && !S.stack.length) { $('#view').scrollTop = 0; return; }
   S.tab = tab; S.stack = [];
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
@@ -1117,9 +1739,10 @@ $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-ta
 function listRef(ids, from) { S.lists.push({ ids, from }); return S.lists.length - 1; }
 function rowHTML(t, l, i, sub) {
   const on = cur() && cur().id === t.id ? 'on' : '';
-  return `<div class="row" data-id="${t.id}" data-l="${l}" data-i="${i}">${coverHTML(t, 'sm')}
+  const sel = S.sel ? (S.sel.ids.has(t.id) ? ' sel' : '') : '';
+  return `<div class="row${sel}" data-id="${esc(t.id)}" data-l="${l}" data-i="${i}"><span class="ck">${ic('check')}</span>${coverHTML(t, 'sm')}
     <div class="meta"><div class="t ${on}">${esc(t.title)}</div><div class="s">${t.cloud ? `<span class="cl ${S.have.has(t.id) ? 'hidden' : ''}" title="Chưa tải về máy">${ic('cloud', 'xs')}</span>` : ''}${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : t.artist)}</div></div>
-    <button class="icbtn more" data-more="${t.id}" aria-label="Tùy chọn">${ic('more')}</button></div>`;
+    <button class="icbtn more" data-more="${esc(t.id)}" aria-label="Tùy chọn">${ic('more')}</button></div>`;
 }
 function rowsHTML(tracks, from, subFn) {
   const l = listRef(tracks.map(t => t.id), from);
@@ -1149,12 +1772,19 @@ function installBanner() {
 function vHome() {
   const h = new Date().getHours();
   const greet = h < 11 ? 'Chào buổi sáng' : h < 13 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
-  let html = `<div class="top"><h1>${greet}</h1><div class="acts"><button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>` + installBanner();
+  let html = `<div class="top"><div class="hello"><button class="avbtn" data-act="profile" aria-label="Hồ sơ của bạn">${avatarHTML('sm')}</button><h1>${greet}</h1></div>
+    <div class="acts"><button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>` + installBanner();
   if (!S.tracks.length) return html + emptyHTML();
-  const lk = liked();
+  // Màn hình rộng (máy tính): thêm thanh tìm kiếm ngay trên Trang chủ.
+  html += `<div class="sbox wide-only">${ic('search')}<input id="hq" type="search" placeholder="Tìm bài hát, nghệ sĩ, album" value="${esc(S.hq)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>`;
+  return html + `<div id="hres">${isWide() && S.hq.trim() ? searchResults(S.hq) : homeSections()}</div>`;
+}
+const isWide = () => matchMedia('(min-width: 700px)').matches;
+function homeSections() {
+  let html = '';
   const tiles = [`<button class="tile" data-act="shuffleAll"><div class="cover" style="${grad('all')}">${ic('shuffle')}</div><span>Phát ngẫu nhiên tất cả</span></button>`,
     `<button class="tile" data-go="liked"><div class="cover" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><span>Bài hát đã thích</span></button>`]
-    .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${p.id}">${playlistCover(p)}<span>${esc(p.name)}</span></button>`));
+    .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${esc(p.id)}">${playlistCover(p)}<span>${esc(p.name)}</span></button>`));
   html += `<div class="tiles">${tiles.join('')}</div>`;
   const ap = artistPlaylists().slice(0, 12);
   if (ap.length) html += `<h2>Playlist nghệ sĩ</h2><div class="hscroll">${ap.map(a => artistCard(a)).join('')}</div>`;
@@ -1176,7 +1806,7 @@ function artistRow(a, sub) {
   return `<div class="row" data-go="artist:${esc(a.name)}">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
 function playlistRow(p) {
-  return `<div class="row" data-go="playlist:${p.id}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${p.trackIds.length} bài</div></div></div>`;
+  return `<div class="row" data-go="playlist:${esc(p.id)}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${plTracks(p).length} bài</div></div></div>`;
 }
 
 function vSearch() {
@@ -1184,8 +1814,8 @@ function vSearch() {
     <div class="sbox">${ic('search')}<input id="q" type="search" placeholder="Bài hát, nghệ sĩ, album" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>
     <div id="sres">${searchResults()}</div>`;
 }
-function searchResults() {
-  const q = norm(S.q);
+function searchResults(text = S.q) {
+  const q = norm(text);
   if (!S.tracks.length) return emptyHTML();
   if (!q) {
     const arts = artistsList().filter(a => a.key !== akey(UNKNOWN_ARTIST)).sort((a, b) => b.ids.length - a.ids.length).slice(0, 8);
@@ -1202,7 +1832,7 @@ function searchResults() {
   if (al.length) h += `<h2>Album</h2>` + al.map(a => `<div class="row" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'sm', 'disc', a.name)}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Album · ${esc(a.artist)}</div></div></div>`).join('');
   if (pl.length) h += `<h2>Playlist</h2>` + pl.map(playlistRow).join('');
   if (tr.length) h += `<h2>Bài hát</h2>` + rowsHTML(tr, 'Kết quả tìm kiếm');
-  return h || `<div class="empty"><h2>Không tìm thấy “${esc(S.q)}”</h2><p>Thử từ khóa khác, không cần gõ dấu.</p></div>`;
+  return h || `<div class="empty"><h2>Không tìm thấy “${esc(text)}”</h2><p>Thử từ khóa khác, không cần gõ dấu.</p></div>`;
 }
 
 /* ---------------- nghệ sĩ ----------------
@@ -1262,7 +1892,8 @@ function vLibrary() {
   if (!S.tracks.length && S.lib !== 'playlists') return h + emptyHTML();
   if (S.lib === 'songs') {
     const list = S.tracks.slice().sort(S.sort === 'added' ? (a, b) => b.addedAt - a.addedAt : byTitle);
-    h += `<div class="dacts"><button class="btn" data-act="sort">${ic('sort')} ${S.sort === 'added' ? 'Mới thêm' : 'A–Z'}</button>
+    h += `<div class="dacts"><div class="l" style="gap:6px"><button class="btn" data-act="sort">${ic('sort')} ${S.sort === 'added' ? 'Mới thêm' : 'A–Z'}</button>
+      <button class="icbtn" data-act="select" aria-label="Chọn nhiều bài">${ic('select')}</button></div>
       <div class="l"><span class="muted" style="align-self:center;margin-right:8px;font-size:13px">${list.length} bài</span>
       <button class="playround" data-act="shuffleAll" aria-label="Phát ngẫu nhiên">${ic('shuffle')}</button></div></div>`;
     h += rowsHTML(list, 'Tất cả bài hát');
@@ -1284,9 +1915,12 @@ function vLibrary() {
 
 function detail(title, sub, coverH, tracks, opts = {}) {
   const l = listRef(tracks.map(t => t.id), title);
-  let h = `<div class="subtop"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button></div>
+  let h = (opts.tint ? `<div class="dbg" data-tint="${esc(opts.tint)}"></div>` : opts.color ? `<div class="dbg on" style="--dc:${opts.color}"></div>` : '') +
+    `<div class="subtop"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button></div>
     <div class="dhead">${coverH}<h1>${esc(title)}</h1><div class="muted">${esc(sub)}</div></div>
-    <div class="dacts"><div class="l">${opts.menu ? `<button class="icbtn" data-act="${opts.menu}" aria-label="Tùy chọn">${ic('more')}</button>` : ''}</div>
+    <div class="dacts"><div class="l">${opts.menu ? `<button class="icbtn" data-act="${opts.menu}" aria-label="Tùy chọn">${ic('more')}</button>` : ''}
+    ${opts.edit ? `<button class="icbtn" data-act="${opts.edit}" aria-label="Sửa playlist">${ic('edit')}</button>` : ''}
+    ${tracks.length ? `<button class="icbtn" data-act="select" aria-label="Chọn nhiều bài">${ic('select')}</button>` : ''}</div>
     <div class="l" style="gap:10px">${tracks.length ? `<button class="icbtn" data-playl="${l}" data-shuf="1" aria-label="Phát ngẫu nhiên">${ic('shuffle')}</button>
     <button class="playround" data-playl="${l}" aria-label="Phát">${ic('play')}</button>` : ''}</div></div>`;
   if (!tracks.length) h += `<p class="muted" style="text-align:center;padding:30px 10px">${opts.emptyMsg || 'Chưa có bài hát nào.'}</p>`;
@@ -1300,30 +1934,90 @@ function totalTime(tracks) {
 }
 
 function vDetail(r) {
+  if (r.v === 'profile') return vProfile();
+  if (r.v === 'plEdit') return vPlEdit(r);
   if (r.v === 'liked') {
-    const tr = liked().sort(byTitle);
+    const tr = liked().sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0) || byTitle(a, b));   // thích gần nhất lên đầu
     return detail('Bài hát đã thích', `${tr.length} bài · ${totalTime(tr)}`,
       `<div class="cover lg" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, tr,
-      { emptyMsg: 'Nhấn ♡ ở bài hát bạn thích để lưu vào đây.' });
+      { emptyMsg: 'Nhấn ♡ ở bài hát bạn thích để lưu vào đây.', color: '#3f2a99' });
   }
   if (r.v === 'playlist') {
     const p = S.playlists.find(x => x.id === r.a); if (!p) { S.stack.pop(); return vMain(); }
-    const tr = p.trackIds.map(id => S.byId.get(id)).filter(Boolean);
+    const tr = plTracks(p);
     S.ctx = { playlist: p };
     return detail(p.name, `Playlist · ${tr.length} bài · ${totalTime(tr)}`, playlistCover(p, 'lg'), tr,
-      { menu: 'plMenu', emptyMsg: 'Nhấn ⋯ ở một bài hát rồi chọn “Thêm vào playlist”.' });
+      { menu: 'plMenu', edit: tr.length > 1 ? 'plEdit' : '', emptyMsg: 'Nhấn ⋯ ở một bài hát rồi chọn “Thêm vào playlist”.',
+        tint: tintKey(['cu:pl:' + p.id], p.trackIds.slice().reverse()) });
   }
   if (r.v === 'artist') {
     const a = findArtist(r.a), tr = a.ids.map(id => S.byId.get(id)).sort(byTitle);
     return detail(a.name, `Playlist nghệ sĩ · ${tr.length} bài · ${totalTime(tr)}`, artistCover(a, 'lg'), tr,
-      { menu: 'arMenu', sub: t => akey(t.artist) === a.key ? t.album || t.artist : t.artist });
+      { menu: 'arMenu', sub: t => akey(t.artist) === a.key ? t.album || t.artist : t.artist,
+        tint: tintKey(['cu:ar:' + a.key, 'ar:' + a.key], newestFirst(a.ids)) });
   }
   if (r.v === 'album') {
     const tr = S.tracks.filter(t => t.album === r.a).sort((a, b) => (a.track || 999) - (b.track || 999) || byTitle(a, b));
-    return detail(r.a, `Album · ${tr[0] ? tr[0].artist : ''} · ${tr.length} bài`, groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr);
+    return detail(r.a, `Album · ${tr[0] ? tr[0].artist : ''} · ${tr.length} bài`, groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr,
+      { tint: tintKey([], tr.map(t => t.id)) });
   }
   return '';
 }
+// Sửa playlist: kéo ≡ để đổi thứ tự, nhấn ⊖ để bỏ bài.
+function vPlEdit(r) {
+  const p = S.playlists.find(x => x.id === r.a); if (!p) { S.stack.pop(); return vMain(); }
+  const tr = plTracks(p);
+  return `<div class="subtop edit"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button><b>Sửa playlist</b>
+    <button class="btn acc sm" data-act="back">Xong</button></div>
+    <div class="dhead">${playlistCover(p, 'md')}<button class="btn" data-act="plRename">${ic('edit')} ${esc(p.name)}</button>
+    <div class="muted">Giữ ${ic('drag', 'xs')} rồi kéo để đổi thứ tự · nhấn ${ic('minus', 'xs')} để bỏ bài</div></div>
+    <div class="sortlist" data-sort="pl">${tr.map(t => `<div class="row edit" data-eid="${esc(t.id)}">
+      <button class="icbtn minus" data-unpl="${esc(t.id)}" aria-label="Bỏ khỏi playlist">${ic('minus')}</button>${coverHTML(t, 'sm')}
+      <div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></div>
+      <span class="handle" aria-label="Kéo để đổi thứ tự">${ic('drag')}</span></div>`).join('')}</div>` +
+    (tr.length ? '' : '<p class="muted" style="text-align:center;padding:30px 10px">Playlist trống.</p>');
+}
+// Đổi thứ tự các bài có trên máy này; bài chỉ có trên máy khác giữ nguyên vị trí.
+async function reorderPlaylist(p, f, t) {
+  const vis = plTracks(p).map(x => x.id);
+  if (f === t || f < 0 || t < 0 || f >= vis.length || t >= vis.length) return;
+  const [id] = vis.splice(f, 1); vis.splice(t, 0, id);
+  const here = new Set(vis); let k = 0;
+  p.trackIds = p.trackIds.map(x => here.has(x) ? vis[k++] : x);
+  await touchPlaylist(p); render();
+}
+async function removeFromPlaylist(p, ids) {
+  const gone = new Set(ids);
+  p.trackIds = p.trackIds.filter(x => !gone.has(x));
+  await touchPlaylist(p); render();
+}
+
+function vProfile() {
+  const plays = S.tracks.reduce((a, t) => a + (t.playCount || 0), 0);
+  const secs = S.tracks.reduce((a, t) => a + (t.playCount || 0) * (t.duration || 0), 0);
+  const fav = artistsList().filter(a => a.key !== akey(UNKNOWN_ARTIST))
+    .map(a => ({ ...a, plays: a.ids.reduce((n, id) => n + (S.byId.get(id).playCount || 0), 0) }))
+    .filter(a => a.plays).sort((a, b) => b.plays - a.plays).slice(0, 6);
+  const email = Cloud.loggedIn && Cloud.user ? Cloud.user.email : '';
+  let h = `<div class="subtop"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button></div>
+    <div class="dhead"><button class="avbtn big" data-act="avatar" aria-label="Đổi ảnh đại diện">${avatarHTML('lg')}<span class="cam">${ic('image')}</span></button>
+    <h1>${esc(displayName())}</h1><div class="muted">${email ? esc(email) : 'Chưa đăng nhập · hồ sơ chỉ lưu trên máy này'}</div></div>
+    <div class="stats"><div><b>${S.tracks.length}</b><small>bài hát</small></div><div><b>${S.playlists.length}</b><small>playlist</small></div>
+    <div><b>${liked().length}</b><small>đã thích</small></div><div><b>${plays}</b><small>lượt nghe</small></div></div>`;
+  if (secs >= 60) h += `<p class="muted" style="text-align:center;margin-top:8px">Bạn đã nghe khoảng ${totalTimeSecs(secs)} nhạc.</p>`;
+  h += `<div class="plist">
+    <button class="it" data-act="avatar">${ic('image')}<span>Đổi ảnh đại diện</span></button>
+    ${S.artIds.has('me:avatar') ? `<button class="it" data-act="avatarDel">${ic('trash')}<span>Xóa ảnh đại diện</span></button>` : ''}
+    <button class="it" data-act="rename">${ic('edit')}<span>Đổi tên hiển thị</span></button>
+    ${Cloud.ready ? `<button class="it" data-act="cloud">${ic('cloud')}<span>${Cloud.loggedIn ? 'Nhạc từ máy tính (Supabase)' : 'Đăng nhập để lấy nhạc từ máy tính'}</span></button>` : ''}
+    <button class="it" data-act="info">${ic('info')}<span>Thông tin bộ nhớ</span></button>
+    ${Cloud.loggedIn ? `<button class="it danger" data-act="logout">${ic('logout')}<span>Đăng xuất</span></button>
+    <button class="it danger" data-act="logoutAll">${ic('logout')}<span>Đăng xuất khỏi mọi thiết bị</span></button>` : ''}</div>`;
+  if (fav.length) h += `<h2>Nghệ sĩ bạn nghe nhiều</h2><div class="hscroll">${fav.map(a => artistCard({ ...a, ids: a.ids })).join('')}</div>`;
+  return h;
+}
+function totalTimeSecs(s) { const hh = Math.floor(s / 3600), mm = Math.round((s % 3600) / 60); return hh ? `${hh} giờ ${mm} phút` : `${mm} phút`; }
+
 function vMain() { return S.tab === 'home' ? vHome() : S.tab === 'search' ? vSearch() : vLibrary(); }
 
 function render() {
@@ -1333,14 +2027,32 @@ function render() {
   if (S.tab === 'search' && !S.stack.length && $('#q') && document.activeElement === $('#q')) {
     $('#sres').innerHTML = searchResults(); hydrateArt($('#sres')); return; // giữ bàn phím khi đang gõ
   }
+  if (S.tab === 'home' && !S.stack.length && $('#hq') && document.activeElement === $('#hq')) { updateHomeResults(); return; }
   view.innerHTML = S.stack.length ? vDetail(r) : vMain();
-  hydrateArt(view);
+  hydrateArt(view); tintHeader();
+  view.classList.toggle('selmode', !!S.sel); updateSelBar();
+  const sl = view.querySelector('[data-sort="pl"]');
+  if (sl) { const p = S.playlists.find(x => x.id === r.a); sortable(sl, '.row', (f, t) => reorderPlaylist(p, f, t)); }
   const q = $('#q');
   if (q) q.addEventListener('input', () => { S.q = q.value; S.lists = []; $('#sres').innerHTML = searchResults(); hydrateArt($('#sres')); });
+  const hq = $('#hq');
+  if (hq) hq.addEventListener('input', () => { S.hq = hq.value; updateHomeResults(); });
+}
+function updateHomeResults() {
+  S.lists = [];
+  $('#hres').innerHTML = S.hq.trim() ? searchResults(S.hq) : homeSections();
+  hydrateArt($('#hres'));
 }
 
 /* ---------------- xử lý chạm trong nội dung ---------------- */
 $('#view').addEventListener('click', e => {
+  if (Date.now() - longPressAt < 700) { e.preventDefault(); return; }       // vừa nhấn giữ để chọn: bỏ qua cú chạm này
+  const selRow = e.target.closest('.row[data-id]');
+  if (selRow && (S.sel || e.ctrlKey || e.metaKey) && !e.target.closest('[data-act]')) { toggleSel(selRow.dataset.id); return; }
+  if (S.sel && e.target.closest('[data-l]')) return;
+  if (e.target.closest('.handle')) return;
+  const un = e.target.closest('[data-unpl]');
+  if (un) { const p = S.playlists.find(x => x.id === route().a); if (p) removeFromPlaylist(p, [un.dataset.unpl]); return; }
   const more = e.target.closest('[data-more]');
   if (more) { trackMenu(more.dataset.more, S.ctx); return; }
   const act = e.target.closest('[data-act]');
@@ -1369,10 +2081,19 @@ function doAct(a) {
   else if (a === 'newPlaylist') createPlaylist();
   else if (a === 'plMenu') { const p = S.playlists.find(x => x.id === route().a); if (p) playlistMenu(p); }
   else if (a === 'arMenu') artistMenu(findArtist(route().a));
+  else if (a === 'plEdit') go({ v: 'plEdit', a: route().a });
+  else if (a === 'plRename') { const p = S.playlists.find(x => x.id === route().a); if (p) renamePlaylist(p); }
+  else if (a === 'select') enterSelect();
   else if (a === 'hideInstall') { localStorage.setItem('gd_hideInstall', '1'); render(); }
   else if (a === 'help') showHelp();
   else if (a === 'info') showInfo();
   else if (a === 'cloud') cloudMenu();
+  else if (a === 'profile') go({ v: 'profile' });
+  else if (a === 'avatar') pickImage(changeAvatar);
+  else if (a === 'avatarDel') removeAvatar();
+  else if (a === 'rename') renameMe();
+  else if (a === 'logout') logout();
+  else if (a === 'logoutAll') logout(true);
 }
 
 function showHelp() {
@@ -1398,19 +2119,130 @@ async function showInfo() {
   overlay.querySelector('[data-h]').onclick = showHelp;
 }
 
+/* ---------------- chọn nhiều bài ----------------
+   Nhấn giữ một bài (máy tính: chuột phải, hoặc Ctrl / ⌘ + bấm), hoặc nút "Chọn": chạm để chọn / bỏ chọn từng bài,
+   rồi dùng thanh tác vụ phía dưới: phát, phát tiếp, thêm vào danh sách chờ / playlist, thích, tải về, bỏ khỏi playlist. */
+let longPressAt = 0;
+const selBar = $('#selbar');
+function enterSelect(id) {
+  S.sel = { ids: new Set(id ? [id] : []) };
+  render();
+}
+function exitSelect() { S.sel = null; render(); }
+function toggleSel(id) {
+  if (!S.sel) S.sel = { ids: new Set() };
+  if (S.sel.ids.has(id)) S.sel.ids.delete(id); else S.sel.ids.add(id);
+  $('#view').classList.add('selmode');
+  document.querySelectorAll(`#view .row[data-id="${CSS.escape(id)}"]`).forEach(r => r.classList.toggle('sel', S.sel.ids.has(id)));
+  updateSelBar();
+}
+// Các bài đã chọn, theo thứ tự trên màn hình.
+function selIds() {
+  if (!S.sel) return [];
+  const order = [...new Set([...document.querySelectorAll('#view .row[data-id]')].map(r => r.dataset.id))];
+  const out = order.filter(id => S.sel.ids.has(id) && S.byId.has(id));
+  for (const id of S.sel.ids) if (!out.includes(id) && S.byId.has(id)) out.push(id);
+  return out;
+}
+function updateSelBar() {
+  const on = !!S.sel;
+  selBar.classList.toggle('hidden', !on); $('#app').classList.toggle('selecting', on);
+  if (!on) return;
+  const ids = selIds(), list = ids.map(id => S.byId.get(id)), n = ids.length;
+  $('#selN').textContent = n ? `Đã chọn ${n} bài` : 'Chạm để chọn bài';
+  const r = route(), pl = r.v === 'playlist' && S.playlists.find(x => x.id === r.a);
+  const allLiked = n && list.every(t => t.liked), dl = list.filter(t => t.cloud && !S.have.has(t.id)).length;
+  const acts = [['play', 'play', 'Phát'], ['next', 'next1', 'Phát tiếp'], ['queue', 'addq', 'Thêm vào chờ'], ['playlist', 'plus', 'Playlist'],
+    ['like', allLiked ? 'heartf' : 'heart', allLiked ? 'Bỏ thích' : 'Thích']];
+  if (dl) acts.push(['download', 'download', 'Tải về']);
+  if (pl) acts.push(['unpl', 'x', 'Bỏ khỏi playlist']);
+  selBar.querySelector('.sb-acts').innerHTML = acts.map(([k, i, l]) => `<button data-s="${k}" ${n ? '' : 'disabled'}>${ic(i)}<small>${l}</small></button>`).join('');
+}
+selBar.addEventListener('click', async e => {
+  const b = e.target.closest('[data-s]'); if (!b || b.disabled) return;
+  const k = b.dataset.s;
+  if (k === 'cancel') return exitSelect();
+  if (k === 'all') {
+    for (const r of document.querySelectorAll('#view .row[data-id]')) S.sel.ids.add(r.dataset.id);
+    render(); return;
+  }
+  const ids = selIds(), list = ids.map(id => S.byId.get(id));
+  if (!ids.length) return;
+  const r = route(), pl = r.v === 'playlist' && S.playlists.find(x => x.id === r.a);
+  exitSelect();
+  if (k === 'play') { S.shuffle = false; startQueue(ids, 0, { from: `${ids.length} bài đã chọn` }); }
+  else if (k === 'next') playNext(ids);
+  else if (k === 'queue') addToQueue(ids);
+  else if (k === 'playlist') addToPlaylistSheet(ids);
+  else if (k === 'like') {
+    const on = !list.every(t => t.liked);
+    await setLiked(list, on); updatePlayerUI(); render();
+    toast(on ? `Đã thích ${ids.length} bài` : `Đã bỏ thích ${ids.length} bài`);
+  } else if (k === 'unpl' && pl) { await removeFromPlaylist(pl, ids); toast(`Đã bỏ ${ids.length} bài khỏi playlist`); }
+  else if (k === 'download') downloadMany(list.filter(t => t.cloud && !S.have.has(t.id)));
+});
+async function downloadMany(list) {
+  let ok = 0;
+  for (const t of list) {
+    try { await downloadTrack(t, (got, total) => toast(`Đang tải ${ok + 1}/${list.length}: ${t.title}` + (total ? ` ${Math.floor(got / total * 100)}%` : ''), 60000)); ok++; }
+    catch (e) { if (e.status === 0) break; }
+  }
+  toast(`Đã tải ${ok}/${list.length} bài về máy`, 3000);
+}
+// Nhấn giữ một bài để bắt đầu chọn (iPhone / Android); chuột phải trên máy tính.
+(() => {
+  const view = $('#view');
+  let timer = 0, x0 = 0, y0 = 0, fired = false;
+  const cancel = () => { clearTimeout(timer); timer = 0; };
+  view.addEventListener('pointerdown', e => {
+    const row = e.target.closest('.row[data-id]');
+    if (!row || e.target.closest('.more, .handle, [data-act]') || (e.pointerType === 'mouse')) return;
+    x0 = e.clientX; y0 = e.clientY; cancel();
+    timer = setTimeout(() => {
+      timer = 0; longPressAt = Date.now(); fired = true;
+      if (navigator.vibrate) try { navigator.vibrate(12); } catch (er) {}
+      if (S.sel) toggleSel(row.dataset.id); else enterSelect(row.dataset.id);
+    }, 480);
+  });
+  view.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) cancel(); });
+  // Thả tay sau khi nhấn giữ (dù giữ bao lâu): cú chạm đi kèm không được bỏ chọn bài vừa chọn.
+  view.addEventListener('pointerup', () => { cancel(); if (fired) { fired = false; longPressAt = Date.now(); } }, { passive: true });
+  ['pointercancel', 'scroll'].forEach(ev => view.addEventListener(ev, cancel, { passive: true }));
+  view.addEventListener('contextmenu', e => {
+    const row = e.target.closest('.row[data-id]'); if (!row) return;
+    e.preventDefault();
+    // Android: nhấn giữ vừa chọn bài xong thì trình duyệt còn mở menu ngữ cảnh: bỏ qua, không bỏ chọn lại.
+    if (fired || timer || Date.now() - longPressAt < 1500) { cancel(); return; }
+    longPressAt = Date.now();
+    if (S.sel) toggleSel(row.dataset.id); else enterSelect(row.dataset.id);
+  });
+})();
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.sel) exitSelect(); });
+
 /* ---------------- icon tĩnh trong HTML ---------------- */
 document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic); });
 
 /* ---------------- khởi động ---------------- */
+// Không cho trang của tên miền khác nhúng app (lừa bấm "Xóa vĩnh viễn", "Đăng xuất"…). GitHub Pages không đặt
+// được header chống nhúng (frame-ancestors), nên kiểm tra bằng mã: trang chứa app phải cùng tên miền.
+function framedByOtherSite() {
+  if (window.top === window.self) return false;
+  try { return window.top.location.origin !== location.origin; } catch (e) { return true; }
+}
 (async function init() {
+  if (framedByOtherSite()) {
+    document.body.innerHTML = '<p style="padding:24px;color:#fff">Giai Điệu không chạy khi bị nhúng vào trang khác. Hãy mở trực tiếp.</p>';
+    return;
+  }
   try {
     db = await openDB();
     const [tracks, pls] = await Promise.all([dbAll('tracks'), dbAll('playlists')]);
     tracks.forEach(addTrackToState);
     S.playlists = pls.sort((a, b) => a.createdAt - b.createdAt);
+    for (const p of S.playlists) if (p.synced === undefined) { p.synced = false; p.dirty = p.dirty || 1; }   // playlist tạo trước khi có đồng bộ
     S.artIds = new Set(await dbKeys('art')); // chỉ đọc khóa, chưa nạp ảnh
     S.have = new Set(await dbKeys('blobs'));
-    loadArtistImgs();
+    loadArtistImgs(); loadMe();
   } catch (e) {
     console.error(e);
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;

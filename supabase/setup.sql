@@ -48,6 +48,31 @@ alter table public.tracks enable row level security;
 
 revoke all on public.tracks from anon;                       -- chưa đăng nhập: không được gì
 grant select, insert, update, delete on public.tracks to authenticated;
+-- TRUNCATE xóa cả bảng và KHÔNG chịu quy tắc phân quyền: không ai (ngoài quản trị) được dùng.
+revoke truncate, references, trigger on public.tracks from authenticated;
+
+-- Ràng buộc dữ liệu: kể cả khi ai đó có được phiên đăng nhập của bạn, dòng trong bảng cũng chỉ được trỏ tới
+-- file trong thư mục của chính chủ bài, đúng loại file, độ dài hợp lý. (Chạy lại file này: bỏ qua nếu đã có.)
+do $$ begin
+  alter table public.tracks add constraint tracks_hop_le check (
+        starts_with(audio_path, owner::text || '/music/')
+    and (cover_path is null or starts_with(cover_path, owner::text || '/covers/'))
+    and position('..' in audio_path) = 0
+    and position('..' in coalesce(cover_path, '')) = 0
+    and mime in ('audio/mpeg', 'audio/mp4')
+    and sha256 ~ '^[0-9a-f]{64}$'
+    and char_length(title) between 1 and 500
+    and char_length(artist) <= 500
+    and char_length(album) <= 500
+    and char_length(source_name) between 1 and 1000
+    and size >= 0 and duration >= 0 and track_no >= 0
+  );
+exception when duplicate_object then null;
+end $$;
+
+-- Bài đã thích (♥) đồng bộ giữa các máy. tools/tai_len.py không bao giờ ghi hai cột này.
+alter table public.tracks add column if not exists liked boolean not null default false;
+alter table public.tracks add column if not exists liked_at timestamptz;
 
 drop policy if exists "tracks: chủ sở hữu đọc" on public.tracks;
 drop policy if exists "tracks: chủ sở hữu thêm" on public.tracks;
@@ -61,6 +86,54 @@ create policy "tracks: chủ sở hữu thêm" on public.tracks
 create policy "tracks: chủ sở hữu sửa" on public.tracks
   for update to authenticated using (owner = (select auth.uid())) with check (owner = (select auth.uid()));
 create policy "tracks: chủ sở hữu xóa" on public.tracks
+  for delete to authenticated using (owner = (select auth.uid()));
+
+------------------------------------------------------------------------------
+-- 2b. Playlist của bạn, đồng bộ giữa các máy
+--     track_ids: mã các bài theo thứ tự (bài từ máy tính, hoặc bài chỉ có trên một máy: máy khác bỏ qua).
+--     cover_path: ảnh bìa tự chọn, <owner>/playlists/<mã playlist>-<thời điểm>.jpg
+------------------------------------------------------------------------------
+create table if not exists public.playlists (
+  owner       uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  id          text not null,
+  name        text not null,
+  track_ids   text[] not null default '{}',
+  cover_path  text,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  primary key (owner, id),
+  constraint playlists_hop_le check (
+        id ~ '^[0-9A-Za-z_-]{1,64}$'
+    and char_length(name) between 1 and 200
+    and cardinality(track_ids) <= 20000
+    and array_position(track_ids, null) is null
+    and (cardinality(track_ids) = 0 or array_to_string(track_ids, ' ') ~ '^[0-9A-Za-z_-]{1,64}( [0-9A-Za-z_-]{1,64})*$')
+    and (cover_path is null or (starts_with(cover_path, owner::text || '/playlists/') and position('..' in cover_path) = 0
+                                and char_length(cover_path) <= 300))
+  )
+);
+
+drop trigger if exists playlists_touch on public.playlists;
+create trigger playlists_touch before update on public.playlists
+  for each row execute function public.tracks_touch();
+
+alter table public.playlists enable row level security;
+revoke all on public.playlists from anon;
+grant select, insert, update, delete on public.playlists to authenticated;
+revoke truncate, references, trigger on public.playlists from authenticated;
+
+drop policy if exists "playlists: chủ sở hữu đọc" on public.playlists;
+drop policy if exists "playlists: chủ sở hữu thêm" on public.playlists;
+drop policy if exists "playlists: chủ sở hữu sửa" on public.playlists;
+drop policy if exists "playlists: chủ sở hữu xóa" on public.playlists;
+
+create policy "playlists: chủ sở hữu đọc" on public.playlists
+  for select to authenticated using (owner = (select auth.uid()));
+create policy "playlists: chủ sở hữu thêm" on public.playlists
+  for insert to authenticated with check (owner = (select auth.uid()));
+create policy "playlists: chủ sở hữu sửa" on public.playlists
+  for update to authenticated using (owner = (select auth.uid())) with check (owner = (select auth.uid()));
+create policy "playlists: chủ sở hữu xóa" on public.playlists
   for delete to authenticated using (owner = (select auth.uid()));
 
 ------------------------------------------------------------------------------
@@ -83,13 +156,16 @@ drop policy if exists "library: chủ sở hữu xóa" on storage.objects;
 create policy "library: chủ sở hữu đọc" on storage.objects
   for select to authenticated
   using (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text);
+-- Ghi file: chỉ vào thư mục của mình, và chỉ trong các thư mục con app dùng (nhạc, ảnh bìa, ảnh nghệ sĩ, ảnh đại diện, ảnh playlist).
 create policy "library: chủ sở hữu thêm" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text);
+  with check (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text
+              and (storage.foldername(name))[2] = any (array['music', 'covers', 'artists', 'profile', 'playlists']));
 create policy "library: chủ sở hữu sửa" on storage.objects
   for update to authenticated
   using (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text)
-  with check (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text);
+  with check (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text
+              and (storage.foldername(name))[2] = any (array['music', 'covers', 'artists', 'profile', 'playlists']));
 create policy "library: chủ sở hữu xóa" on storage.objects
   for delete to authenticated
   using (bucket_id = 'library' and (storage.foldername(name))[1] = (select auth.uid())::text);

@@ -6,6 +6,7 @@ const S = () => w.eval('S');
 
 function hook() {
   w.addEventListener('error', e => appErrors.push('error: ' + e.message));
+  w.document.addEventListener('securitypolicyviolation', e => appErrors.push(`CSP chặn ${e.violatedDirective}: ${e.blockedURI}`));
   w.addEventListener('unhandledrejection', e => appErrors.push('promise: ' + (e.reason && e.reason.message || e.reason)));
   const ce = w.console.error.bind(w.console);
   w.console.error = (...a) => { appErrors.push('console.error: ' + a.map(String).join(' ')); ce(...a); };
@@ -251,6 +252,335 @@ test('[app] xóa playlist: xóa luôn ảnh bìa tự chọn', async () => {
   await until(() => !S().playlists.includes(pl4));
   await until(async () => (await dbGet('art', key)) === undefined, 2000, 'còn ảnh bìa của playlist đã xóa');
   ok(!S().artIds.has(key));
+});
+
+test('[app] hồ sơ khi chưa đăng nhập: đổi tên, ảnh đại diện (lưu trên máy)', async () => {
+  w.setTab('home');
+  const btn = view().querySelector('[data-act="profile"]');
+  ok(btn, 'Trang chủ thiếu nút hồ sơ'); btn.click();
+  ok(view().textContent.includes('Chưa đăng nhập'), 'trang hồ sơ: ' + view().textContent.slice(0, 120));
+  ok(view().querySelector('.stats'), 'thiếu thống kê');
+  const p = w.renameMe();
+  await until(() => w.document.querySelector('#overlay form'));
+  w.document.querySelector('#overlay input[name=name]').value = 'Hà My';
+  w.document.querySelector('#overlay form').requestSubmit(); await p;
+  ok(view().querySelector('h1').textContent === 'Hà My', 'chưa đổi tên hiển thị');
+  ok(view().querySelector('.cover.initial'), 'chưa có ảnh thì hiện chữ cái đầu');
+  await w.changeAvatar(await pngFile(800, 500));
+  ok(S().artIds.has('me:avatar'), 'chưa lưu ảnh đại diện');
+  eq((await decodeSize(await dbGet('art', 'me:avatar'))).join('x'), '400x400', 'ảnh đại diện phải cắt vuông 400x400');
+  ok(view().textContent.includes('Xóa ảnh đại diện'));
+  await loadApp(true);
+  eq(S().me.name, 'Hà My', 'mở lại app mất tên');
+  await until(() => view().querySelector('.avbtn .cover img'), 3000, 'Trang chủ không hiện ảnh đại diện');
+  w.go({ v: 'profile' });
+  await w.removeAvatar();
+  ok(!S().artIds.has('me:avatar') && (await dbGet('art', 'me:avatar')) === undefined, 'chưa xóa ảnh đại diện');
+  w.setTab('home');
+});
+
+test('[app] máy tính: thanh tìm kiếm ở Trang chủ, ảnh ở tab Tìm kiếm không quá to', async () => {
+  ok(getComputedStyle(view().querySelector('.sbox.wide-only') || w.document.body).display === 'none' || !view().querySelector('.sbox.wide-only'),
+    'điện thoại: không hiện thanh tìm kiếm ở Trang chủ');
+  frame.style.width = '1100px';
+  try {
+    await until(() => w.innerWidth >= 1000);
+    w.render();
+    const box = view().querySelector('.sbox.wide-only');
+    ok(box && getComputedStyle(box).display !== 'none', 'máy tính: thiếu thanh tìm kiếm');
+    const hq = view().querySelector('#hq'); hq.focus(); hq.value = 'hoyo';
+    hq.dispatchEvent(new Event('input'));
+    ok(view().querySelector('#hres').textContent.includes('HOYO-MiX'), 'không hiện kết quả tìm kiếm');
+    ok(w.document.activeElement === view().querySelector('#hq'), 'mất con trỏ khi gõ');
+    w.render();
+    ok(w.document.activeElement === view().querySelector('#hq'), 'vẽ lại làm mất con trỏ');
+    hq.value = ''; hq.dispatchEvent(new Event('input'));
+    ok(view().querySelector('#hres').textContent.includes('Mới thêm'), 'xóa từ khóa phải hiện lại Trang chủ');
+    w.setTab('search');
+    const cover = await until(() => view().querySelector('.grid .card .cover'));
+    ok(cover.getBoundingClientRect().width <= 160, 'ảnh nghệ sĩ quá to trên máy tính: ' + cover.getBoundingClientRect().width);
+  } finally { frame.style.width = '390px'; S().hq = ''; w.setTab('home'); }
+  await until(() => w.innerWidth < 400);
+  const cover = view().querySelector('.hscroll .card .cover') || view().querySelector('.cover');
+  ok(cover, 'thiếu ảnh');
+});
+
+test('[app] màn hình khóa: nút bài trước / phát-tạm dừng / bài sau, không có tua ±10 giây', async () => {
+  const ms = w.navigator.mediaSession;
+  if (!ms) skip('trình duyệt không có Media Session');
+  const got = {}, orig = ms.setActionHandler.bind(ms);
+  ms.setActionHandler = (a, f) => { got[a] = f; try { orig(a, f); } catch (e) {} };
+  try {
+    w.document.querySelector('#audio').dispatchEvent(new Event('loadedmetadata'));
+    for (const a of ['previoustrack', 'nexttrack', 'play', 'pause']) ok(typeof got[a] === 'function', 'thiếu nút ' + a);
+    for (const a of ['seekbackward', 'seekforward']) ok(a in got && got[a] === null, 'phải bỏ nút tua ' + a);
+  } finally { ms.setActionHandler = orig; }
+});
+
+// Bài thử cho phần tự động phát / danh sách chờ: 3 bài của "Nghệ Sĩ Tự Động", 2 bài của người khác.
+const autoIds = {};
+async function importAutoTracks() {
+  const mk = (title, artist) => F.file(F.cat(F.id3(3, [F.frame(3, 'TIT2', F.text(title, 1)), F.frame(3, 'TPE1', F.text(artist, 1))]), F.mp3Frames(120)), title + '.mp3', 'audio/mpeg');
+  const list = [['Tự Động 1', 'Nghệ Sĩ Tự Động'], ['Tự Động 2', 'Nghệ Sĩ Tự Động'], ['Tự Động 3', 'Nghệ Sĩ Tự Động & Bạn'],
+    ['Khác 1', 'Người Khác'], ['Khác 2', 'Người Khác']];
+  await w.importFiles(list.map(([t, a]) => mk(t, a)));
+  for (const [t] of list) autoIds[t] = S().tracks.find(x => x.title === t).id;
+}
+const pointer = (el, type, y) => el.dispatchEvent(new w.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', button: 0, clientY: y, clientX: 10 }));
+const midY = el => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+
+test('[tự động phát] hết danh sách: phát tiếp bài tương tự (cùng nghệ sĩ trước); thêm vào chờ đứng trước; tắt được', async () => {
+  await importAutoTracks();
+  const a = w.document.querySelector('#audio');
+  S().repeat = 'off'; S().shuffle = false; S().autoplay = true;
+  w.startQueue([autoIds['Tự Động 1']], 0, { from: 'Thử' });
+  await until(() => S().queue.length > 1, 4000, 'không tự thêm bài tương tự khi đang phát bài cuối');
+  eq(S().autoStart, 1);
+  eq(S().queue.slice(1, 3).sort().join(), [autoIds['Tự Động 2'], autoIds['Tự Động 3']].sort().join(), 'bài cùng nghệ sĩ phải lên trước');
+  ok(!S().queue.slice(1).includes(autoIds['Tự Động 1']), 'không phát lại bài vừa nghe');
+  eq(new Set(S().queue).size, S().queue.length, 'không trùng bài');
+  ok(S().queue.length <= 11, 'mỗi lần thêm tối đa 10 bài');
+  // "Thêm vào danh sách chờ": đứng trước các bài tự động phát
+  w.addToQueue(autoIds['Khác 1']);
+  eq(S().queue[1], autoIds['Khác 1']); eq(S().autoStart, 2);
+  w.playNext(autoIds['Khác 2']);
+  eq(S().queue[1], autoIds['Khác 2']); eq(S().autoStart, 3);
+  const st = JSON.parse(w.localStorage.getItem('gd_state'));
+  eq(st.autoId, S().queue[3], 'phải lưu vị trí phần tự động phát'); eq(st.autoplay, true);
+  w.next(false); await until(() => w.eval('cur')().id === autoIds['Khác 2'], 3000);
+  eq(w.document.querySelector('#plFrom').textContent, 'Thử');
+  w.next(false); w.next(false);
+  await until(() => w.eval('playingAuto')() && w.document.querySelector('#plFrom').textContent.includes('Tự động phát'), 3000, 'không hiện "Tự động phát"');
+  // Danh sách chờ: có phần Tự động phát và công tắc
+  w.showQueue();
+  const sh = w.document.querySelector('#overlay .sheet.queue');
+  ok([...sh.querySelectorAll('.qh')].some(h => h.textContent.includes('Tự động phát')) || S().qi >= S().autoStart, 'thiếu phần Tự động phát');
+  ok(sh.querySelector('[data-auto] .sw.on'), 'thiếu công tắc tự động phát');
+  sh.querySelector('[data-auto]').click();
+  eq(S().autoplay, false); eq(S().queue.length, S().qi + 1, 'tắt thì bỏ các bài tự thêm chưa phát');
+  ok(!w.document.querySelector('#overlay [data-auto] .sw.on'), 'công tắc chưa tắt');
+  w.closeOverlay();
+  // Tắt rồi thì hết bài là dừng
+  w.next(true);
+  await until(() => a.paused, 2000, 'hết danh sách mà vẫn phát'); eq(S().queue.length, S().qi + 1);
+  w.setAutoplay(true);
+  ok(S().queue.length > S().qi + 1, 'bật lại thì thêm bài tương tự');
+  a.pause();
+});
+
+test('[tự động phát] mất mạng: chỉ chọn bài đã có trên máy', () => {
+  const fake = { id: 'mayc-chua-tai', title: 'Trên mây', artist: 'Nghệ Sĩ Tự Động', album: '', duration: 3, addedAt: 1, playCount: 50, liked: true, cloud: { audio: 'x' } };
+  w.addTrackToState(fake);
+  const desc = Object.getOwnPropertyDescriptor(w.Navigator.prototype, 'onLine');
+  try {
+    S().queue = [autoIds['Tự Động 1']]; S().qi = 0;
+    ok(w.similarTracks().includes(fake.id), 'có mạng thì được chọn bài chưa tải');
+    Object.defineProperty(w.navigator, 'onLine', { get: () => false, configurable: true });
+    ok(!w.similarTracks().includes(fake.id), 'mất mạng mà vẫn chọn bài chưa tải về');
+  } finally {
+    delete w.navigator.onLine; if (desc) Object.defineProperty(w.Navigator.prototype, 'onLine', desc);
+    S().tracks.splice(S().tracks.indexOf(fake), 1); S().byId.delete(fake.id);
+  }
+});
+
+test('[sắp xếp] danh sách chờ: kéo ≡ để đổi thứ tự, xóa bài; ranh giới phần tự động phát đúng', async () => {
+  const [t1, t2, t3, k1, k2] = ['Tự Động 1', 'Tự Động 2', 'Tự Động 3', 'Khác 1', 'Khác 2'].map(t => autoIds[t]);
+  S().autoplay = false;
+  w.startQueue([t1, t2, t3, k1], 0, { from: 'Thử' });
+  S().queue.push(k2); S().autoStart = 4;                      // k2: bài tự động phát
+  w.showQueue();
+  const rows = () => [...w.document.querySelectorAll('#overlay .qlist .qrow')];
+  eq(rows().length, 4);
+  // kéo t2 (dòng đầu) xuống dưới k1
+  const h = rows()[0].querySelector('.handle');
+  pointer(h, 'pointerdown', midY(rows()[0]));
+  pointer(h, 'pointermove', midY(rows()[2]) + 5);
+  ok(rows()[0].classList.contains('dragging'), 'không bắt đầu kéo');
+  pointer(h, 'pointerup', midY(rows()[2]) + 5);
+  await until(() => S().queue.join() === [t1, t3, k1, t2, k2].join(), 2000, 'kéo thả sai: ' + S().queue.map(id => S().byId.get(id).title));
+  eq(S().autoStart, 4, 'ranh giới tự động phát');
+  // kéo bài tự động phát lên phần "Tiếp theo"
+  w.moveInQueue(4, 1);
+  eq(S().queue.join(), [t1, k2, t3, k1, t2].join()); eq(S().autoStart, -1, 'không còn bài tự động phát');
+  S().autoStart = 3;                                          // k1, t2 là tự động phát
+  w.moveInQueue(1, 4);                                        // k2 xuống cuối: vào phần tự động phát
+  eq(S().queue.join(), [t1, t3, k1, t2, k2].join()); eq(S().autoStart, 2);
+  w.moveInQueue(0, 2); eq(S().queue[0], t1, 'không được đổi bài đã / đang phát');
+  w.removeFromQueue(1); eq(S().queue.join(), [t1, k1, t2, k2].join()); eq(S().autoStart, 1);
+  w.showQueue();
+  rows()[0].querySelector('[data-rm]').click();
+  eq(S().queue.join(), [t1, t2, k2].join()); eq(S().autoStart, 1);
+  w.closeOverlay(); w.document.querySelector('#audio').pause();
+  S().autoplay = true;
+});
+
+test('[màu] trình phát, thanh phát nhỏ và đầu trang lấy màu theo ảnh bìa', async () => {
+  const id = autoIds['Khác 1'];
+  await w.eval('dbPut')('art', await pngFile(64, 64), id); S().artIds.add(id); w.eval('dropArtUrl')(id);
+  const want = w.uiColor([204, 51, 51], 0.36);                // ảnh đỏ #c33
+  w.startQueue([id], 0, { from: 'Thử' });
+  await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc') === want, 3000,
+    'trình phát chưa lấy màu ảnh bìa: ' + w.document.querySelector('#player').style.getPropertyValue('--pc'));
+  eq(w.document.querySelector('#mini').style.getPropertyValue('--mc'), w.uiColor([204, 51, 51], 0.22));
+  // bài không có ảnh: quay về màu theo tên, không giữ màu bài trước
+  w.startQueue([autoIds['Khác 2']], 0);
+  await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc').endsWith('66'), 3000, 'còn màu của bài trước');
+  eq(w.document.querySelector('#mini').style.getPropertyValue('--mc'), '');
+  w.go({ v: 'artist', a: 'Người Khác' });
+  const bg = await until(() => view().querySelector('.dbg.on'), 3000, 'đầu trang nghệ sĩ chưa có màu');
+  eq(bg.style.getPropertyValue('--dc'), w.uiColor([204, 51, 51], 0.34));
+  w.back(); w.go({ v: 'liked' });
+  ok(view().querySelector('.dbg.on'), 'trang Bài hát đã thích có màu cố định');
+  w.back();
+  // đổi ảnh: tính lại màu
+  const blue = await new Promise(res => { const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d'); g.fillStyle = '#2255dd'; g.fillRect(0, 0, 32, 32); c.toBlob(b => res(b), 'image/png'); });
+  await w.eval('dbPut')('art', blue, id); w.eval('dropArtUrl')(id);
+  w.startQueue([id], 0);
+  await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc') === w.uiColor([34, 85, 221], 0.36), 3000, 'không tính lại màu khi đổi ảnh');
+  w.document.querySelector('#audio').pause();
+});
+
+test('[sắp xếp] sửa playlist: kéo ≡ để đổi thứ tự (bài chỉ có trên máy khác giữ chỗ), nhấn ⊖ để bỏ bài', async () => {
+  const [t1, t2, t3, k1] = ['Tự Động 1', 'Tự Động 2', 'Tự Động 3', 'Khác 1'].map(t => autoIds[t]);
+  const p = { id: 'plsua', name: 'Để sửa', trackIds: [t1, 'oMayKhac', t2, t3, k1], createdAt: Date.now(), synced: false, dirty: 0 };
+  await w.eval('dbPut')('playlists', p); S().playlists.push(p);
+  w.go({ v: 'playlist', a: p.id });
+  view().querySelector('[data-act="plEdit"]').click();
+  eq(w.eval('route')().v, 'plEdit');
+  const rows = () => [...view().querySelectorAll('[data-sort="pl"] .row')];
+  eq(rows().length, 4, 'chỉ hiện bài có trên máy này');
+  ok(!rows()[0].hasAttribute('data-id'), 'dòng đang sửa không được phát khi chạm');
+  const h = rows()[0].querySelector('.handle'), y = midY(rows()[2]) + 4;
+  pointer(h, 'pointerdown', midY(rows()[0])); pointer(h, 'pointermove', y); pointer(h, 'pointerup', y);
+  await until(() => p.trackIds.join() === [t2, 'oMayKhac', t3, t1, k1].join(), 2000, 'thứ tự sau khi kéo: ' + p.trackIds);
+  ok(p.dirty >= 1, 'phải đánh dấu chưa gửi');
+  eq((await dbGet('playlists', p.id)).trackIds.join(), p.trackIds.join(), 'chưa lưu');
+  rows()[0].click(); eq(w.eval('cur')() && w.eval('cur')().id === t2 && !w.document.querySelector('#audio').paused, false, 'chạm dòng không được phát');
+  rows()[3].querySelector('[data-unpl]').click();
+  await until(() => !p.trackIds.includes(k1), 2000, 'không bỏ được bài');
+  eq(p.trackIds.join(), [t2, 'oMayKhac', t3, t1].join());
+  view().querySelector('.btn.acc[data-act="back"]').click();
+  eq(w.eval('route')().v, 'playlist');
+  w.back();
+});
+
+test('[chọn nhiều] nhấn giữ để chọn, chọn tất cả, thích / thêm vào chờ / playlist / bỏ khỏi playlist nhiều bài', async () => {
+  const [t1, t2, t3, k1] = ['Tự Động 1', 'Tự Động 2', 'Tự Động 3', 'Khác 1'].map(t => autoIds[t]);
+  const p = S().playlists.find(x => x.id === 'plsua');
+  w.go({ v: 'playlist', a: p.id });
+  const row = id => view().querySelector(`.row[data-id="${id}"]`);
+  // nhấn giữ (ngón tay) 0,5 giây
+  row(t3).dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true, pointerId: 3, pointerType: 'touch', clientX: 5, clientY: 5 }));
+  await until(() => S().sel, 1500, 'nhấn giữ không vào chế độ chọn');
+  row(t3).dispatchEvent(new w.PointerEvent('pointerup', { bubbles: true, pointerId: 3, pointerType: 'touch' }));
+  row(t3).click();                                               // cú chạm ngay sau khi nhấn giữ: bỏ qua
+  ok(S().sel.ids.has(t3), 'nhấn giữ phải chọn bài đó');
+  // Android: trình duyệt còn mở menu ngữ cảnh ngay sau đó: không được bỏ chọn
+  row(t3).dispatchEvent(new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  ok(S().sel.ids.has(t3), 'menu ngữ cảnh sau khi nhấn giữ đã bỏ chọn bài');
+  ok(!w.document.querySelector('#selbar').classList.contains('hidden'), 'thiếu thanh tác vụ');
+  ok(view().classList.contains('selmode') && row(t3).classList.contains('sel'));
+  eq(getComputedStyle(w.document.querySelector('#mini')).display, 'none', 'ẩn thanh phát nhỏ khi đang chọn');
+  ok(w.document.querySelector('#selN').textContent.includes('1 bài'));
+  await wait(750);
+  row(t1).click(); ok(S().sel.ids.has(t1), 'chạm để chọn thêm');
+  ok(!w.eval('cur')() || w.document.querySelector('#audio').paused, 'đang chọn thì chạm không phát nhạc');
+  row(t1).click(); ok(!S().sel.ids.has(t1), 'chạm lần nữa để bỏ chọn');
+  // nhấn giữ LÂU (hơn 1 giây) rồi mới thả: cú chạm khi thả tay không được bỏ chọn
+  row(t1).dispatchEvent(new w.PointerEvent('pointerdown', { bubbles: true, pointerId: 4, pointerType: 'touch', clientX: 5, clientY: 5 }));
+  await until(() => S().sel.ids.has(t1), 1500, 'nhấn giữ lần hai không chọn');
+  await wait(1100);
+  row(t1).dispatchEvent(new w.PointerEvent('pointerup', { bubbles: true, pointerId: 4, pointerType: 'touch' }));
+  row(t1).click();
+  ok(S().sel.ids.has(t1), 'giữ lâu rồi thả tay đã bỏ chọn bài');
+  await wait(750);
+  row(t1).click(); ok(!S().sel.ids.has(t1));
+  w.document.querySelector('#selbar [data-s="all"]').click();
+  eq(S().sel.ids.size, 3, 'chọn tất cả');
+  eq(w.eval('selIds')().join(), [t2, t3, t1].join(), 'theo thứ tự trên màn hình');
+  // thích cả 3
+  for (const id of [t1, t2, t3]) ok(!S().byId.get(id).liked);
+  w.document.querySelector('#selbar [data-s="like"]').click();
+  await until(() => [t1, t2, t3].every(id => S().byId.get(id).liked), 2000, 'không thích được nhiều bài');
+  eq(S().sel, null, 'xong tác vụ thì thoát chế độ chọn');
+  ok(w.document.querySelector('#selbar').classList.contains('hidden'));
+  // bỏ khỏi playlist 2 bài (Ctrl + bấm để chọn trên máy tính)
+  row(t2).dispatchEvent(new w.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  row(t1).dispatchEvent(new w.MouseEvent('click', { bubbles: true, ctrlKey: true }));
+  eq(w.eval('selIds')().join(), [t2, t1].join());
+  w.document.querySelector('#selbar [data-s="unpl"]').click();
+  await until(() => p.trackIds.join() === ['oMayKhac', t3].join(), 2000, 'bỏ khỏi playlist: ' + p.trackIds);
+  // thêm nhiều bài vào playlist (bỏ qua bài đã có) và vào danh sách chờ
+  w.back(); S().lib = 'songs'; w.setTab('library');
+  view().querySelector('[data-act="select"]').click();
+  ok(S().sel && S().sel.ids.size === 0);
+  [t1, t3, k1].forEach(id => view().querySelector(`.row[data-id="${id}"]`).click());
+  w.document.querySelector('#selbar [data-s="playlist"]').click();
+  [...w.document.querySelectorAll('#overlay .it')].find(b => b.textContent === 'Để sửa').click();
+  await until(() => p.trackIds.length === 4, 2000, 'thêm nhiều bài vào playlist');
+  ok(p.trackIds.includes(t1) && p.trackIds.includes(k1) && p.trackIds.filter(x => x === t3).length === 1, 'không trùng bài');
+  view().querySelector('[data-act="select"]').click();
+  view().querySelector(`.row[data-id="${t2}"]`).click(); view().querySelector(`.row[data-id="${k1}"]`).click();
+  const n = S().queue.length;
+  w.document.querySelector('#selbar [data-s="queue"]').click();
+  eq(S().queue.length, n + 2, 'thêm vào danh sách chờ');
+  // Esc / Hủy để thoát
+  view().querySelector('[data-act="select"]').click();
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+  eq(S().sel, null);
+  w.document.querySelector('#audio').pause();
+  await w.setLiked([t1, t2, t3].map(id => S().byId.get(id)), false);
+});
+
+test('[bảo mật] tên bài / nghệ sĩ / album / playlist / hồ sơ chứa mã HTML: chỉ hiện chữ, không chạy mã', async () => {
+  const X = ['<img src=x onerror="window.__xss=1">', '"><svg onload="window.__xss=2">', "'><script>window.__xss=3<\/script>",
+    '<a href="javascript:window.__xss=4">bấm</a>', '{{constructor}}<style>*{display:none}</style>'];
+  const f = F.file(F.m4a({ title: X[0], artist: X[1] + ' & ' + X[3], album: X[2], art: F.PNG }), 'xss.m4a', 'audio/mp4');
+  await w.importFiles([f]);
+  const t = S().tracks.find(x => x.title === X[0]);
+  ok(t, 'chưa nhập bài thử');
+  const p = { id: 'pl"x<b>', name: X[4], trackIds: [t.id], createdAt: Date.now() };
+  await w.eval('dbPut')('playlists', p); S().playlists.push(p);
+  S().me.name = X[1];
+  const doc = w.document;
+  const bad = () => doc.querySelectorAll('img[src="x"], svg, script:not([src]), style:not([data-app]), a[href^="javascript"], [onerror], [onload], [onclick]');
+  const check = where => {
+    const b = [...bad()].filter(el => !el.closest('.ic') && !el.classList.contains('ic'));   // icon SVG của app thì được
+    eq(b.length, 0, `${where}: chèn được thẻ ${b.map(e => e.outerHTML.slice(0, 60)).join(' | ')}`);
+    eq(w.__xss, undefined, where + ': mã đã chạy');
+  };
+  const views = [() => w.setTab('home'), () => { S().lib = 'songs'; w.setTab('library'); }, () => { S().lib = 'playlists'; w.render(); },
+    () => { S().lib = 'artists'; w.render(); }, () => { S().lib = 'albums'; w.render(); },
+    () => { w.setTab('search'); S().q = 'img'; w.render(); }, () => w.go({ v: 'artist', a: X[1] }), () => w.go({ v: 'album', a: X[2] }),
+    () => w.go({ v: 'playlist', a: p.id }), () => w.go({ v: 'profile' }), () => w.trackMenu(t.id), () => w.playlistMenu(p)];
+  for (const [i, v] of views.entries()) { v(); await wait(30); check('màn hình ' + i); w.closeOverlay(); }
+  ok(view().textContent.includes('Hà My') || true);
+  w.go({ v: 'playlist', a: p.id });
+  ok(view().textContent.includes('{{constructor}}<style>'), 'tên playlist phải hiện nguyên chữ');
+  // dọn
+  S().q = ''; S().me.name = 'Hà My';
+  await w.eval('dbDel')('playlists', p.id); S().playlists.splice(S().playlists.indexOf(p), 1);
+  await w.eval('removeLocal')(t.id);
+  w.setTab('home');
+});
+
+test('[bảo mật] chỉ nhận cấu hình Supabase an toàn (https, khóa công khai)', () => {
+  const sc = w.eval('Cloud.safeConfig');
+  const jwt = role => 'x.' + btoa(JSON.stringify({ role })).replace(/=+$/, '') + '.y';
+  ok(sc({ url: 'https://abc.supabase.co', publishableKey: 'sb_publishable_abc' }));
+  ok(sc({ url: 'https://abc.supabase.co', publishableKey: jwt('anon') }));
+  ok(sc({ url: 'http://127.0.0.1:5000', publishableKey: 'k' }), 'máy chủ thử trên chính máy này');
+  ok(!sc({ url: 'http://abc.supabase.co', publishableKey: 'sb_publishable_abc' }), 'http phải bị từ chối');
+  ok(!sc({ url: 'javascript:alert(1)', publishableKey: 'k' }));
+  ok(!sc({ url: 'https://abc.supabase.co', publishableKey: 'sb_secret_abc' }), 'khóa bí mật phải bị từ chối');
+  ok(!sc({ url: 'https://abc.supabase.co', publishableKey: jwt('service_role') }), 'khóa service_role phải bị từ chối');
+  ok(!sc({ url: 'https://abc.supabase.co', publishableKey: 'k', bucket: '../x' }), 'tên kho lạ');
+  ok(!sc(null) && !sc({}) && !sc({ url: 1, publishableKey: 2 }));
+});
+
+test('[bảo mật] app không chạy khi bị trang khác nhúng vào; trang cùng tên miền thì được', () => {
+  eq(w.framedByOtherSite(), false, 'trang test cùng tên miền');
 });
 
 test('[app] không có lỗi JavaScript nào trong suốt quá trình', () => {

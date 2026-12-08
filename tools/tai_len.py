@@ -48,6 +48,7 @@ MIME = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4'}
 MAX_FILE = 50 * 1024 * 1024                             # giới hạn mỗi file của gói Free (khớp supabase/setup.sql)
 FREE_QUOTA = 1024 * 1024 * 1024                         # dung lượng kho của gói Free
 COVER_SIZE = 600
+Image.MAX_IMAGE_PIXELS = 40_000_000                     # ảnh lớn bất thường (ảnh "bom giải nén"): từ chối thay vì làm treo máy
 
 
 class ApiError(Exception):
@@ -320,6 +321,10 @@ def main(argv=None, lookup=None):
         print(f'Không tìm thấy thư mục {folder}. Hãy chạy  py tools/gan_anh_bia.py  trước.')
         return 2
 
+    problem = cau_hinh.supabase_problem(env.get('SUPABASE_URL') or cfg.get('url'), env.get('SUPABASE_KEY') or cfg.get('publishableKey'))
+    if problem:                                          # kiểm tra TRƯỚC khi hỏi mật khẩu
+        print(f'Không dùng cấu hình Supabase này: {problem}')
+        return 2
     email = env.get('SUPABASE_EMAIL') or input('Email tài khoản Supabase: ').strip()
     password = env.get('SUPABASE_PASSWORD') or getpass.getpass('Mật khẩu: ')
     sb = Supabase(env.get('SUPABASE_URL') or cfg['url'], env.get('SUPABASE_KEY') or cfg['publishableKey'], cfg.get('bucket', 'library'))

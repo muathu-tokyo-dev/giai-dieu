@@ -73,22 +73,46 @@ def clean_album(a):
     return re.sub(r'\s+-\s+(Single|EP)$', '', str(a or '')).strip()
 
 
-def http_json(url):
+MAX_JSON = 5 * 1024 * 1024          # kết quả tìm kiếm lớn hơn mức này là bất thường
+MAX_IMAGE = 20 * 1024 * 1024        # ảnh bìa / ảnh nghệ sĩ
+
+
+class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    """Không đi theo chuyển hướng sang kết nối không mã hóa (http) hay giao thức khác."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme != 'https':
+            raise urllib.error.URLError('bị chuyển hướng sang kết nối không an toàn')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_HttpsOnlyRedirect)
+
+
+def _fetch(url, limit, timeout):
+    """Tải một địa chỉ HTTPS, tối đa limit byte. Địa chỉ lấy từ kết quả tra cứu hoặc tra-cuu.json (có thể bị sửa),
+    nên từ chối mọi thứ không phải https:// (ví dụ file:///… sẽ đọc file trên máy rồi tải lên Supabase)."""
+    if urllib.parse.urlsplit(str(url)).scheme != 'https':
+        raise LookupFailed('chỉ tải qua https://')
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return json.load(r)
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as e:
+        with _opener.open(req, timeout=timeout) as r:
+            data = r.read(limit + 1)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
         raise LookupFailed(str(getattr(e, 'reason', e))) from None
+    if len(data) > limit:
+        raise LookupFailed('dữ liệu tải về quá lớn')
+    return data
+
+
+def http_json(url):
+    try:
+        return json.loads(_fetch(url, MAX_JSON, 20))
+    except ValueError:
+        raise LookupFailed('kết quả không phải JSON') from None
 
 
 def http_bytes(url):
-    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        raise LookupFailed(str(getattr(e, 'reason', e))) from None
+    return _fetch(url, MAX_IMAGE, 30)
 
 
 class Lookup:

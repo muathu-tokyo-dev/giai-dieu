@@ -2,9 +2,9 @@
 
 Chạy SAU KHI đã chạy supabase/setup.sql:      py tools/kiem_tra_supabase.py
 Script chỉ ĐỌC, không thay đổi gì trên Supabase. Kiểm tra:
-  1. khóa công khai trong supabase/config.json hợp lệ;
+  1. supabase/config.json dùng https:// và khóa CÔNG KHAI (không phải khóa bí mật), khóa hợp lệ;
   2. đã tắt đăng ký tài khoản mới (để người lạ không tạo tài khoản rồi dùng hết dung lượng của bạn);
-  3. đã có bảng tracks, và người CHƯA đăng nhập không đọc được bảng;
+  3. đã có bảng tracks, bảng playlists (và cột liked), người CHƯA đăng nhập không đọc được bảng nào;
   4. kho "library" là riêng tư: người chưa đăng nhập không xem / tải được file;
   5. (nếu .env có email + mật khẩu) đăng nhập được và đọc được danh sách bài của bạn.
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from tai_len import CONFIG, ENV_FILE, ApiError, Supabase, load_env  # noqa: E402
+from cau_hinh import supabase_problem  # noqa: E402
 
 
 def call(url, key, method, path, body=None):
@@ -44,6 +45,11 @@ def main(config=CONFIG, env_file=ENV_FILE):
         results.append(ok)
         print(('✓ ' if ok else '✗ ') + label + ('' if ok or not fix else f'\n    → {fix}'))
 
+    problem = supabase_problem(url, key)
+    check(not problem, 'supabase/config.json dùng https:// và khóa công khai', problem or '')
+    if problem:
+        return 1                                         # không gửi khóa bí mật / gửi qua http đi đâu cả
+
     s, settings = call(url, key, 'GET', '/auth/v1/settings')
     check(s == 200, f'Khóa công khai hợp lệ ({url})',
           f'Kiểm tra lại url / publishableKey trong supabase/config.json (mã lỗi {s}).')
@@ -61,11 +67,23 @@ def main(config=CONFIG, env_file=ENV_FILE):
               'Người chưa đăng nhập KHÔNG đọc được bảng tracks',
               f'Bảng đang mở cho người lạ (mã {s}). Chạy lại supabase/setup.sql để bật phân quyền.')
 
+    s, body = call(url, key, 'GET', '/rest/v1/playlists?select=id&limit=1')
+    missing_pl = isinstance(body, dict) and body.get('code') in ('PGRST205', '42P01')
+    check(not missing_pl, 'Đã có bảng playlists (đồng bộ playlist giữa các máy)',
+          'Chạy lại TOÀN BỘ file supabase/setup.sql trong SQL Editor của Supabase (an toàn, không mất dữ liệu).')
+    if not missing_pl:
+        check(s in (401, 403) or (s == 200 and body == []),
+              'Người chưa đăng nhập KHÔNG đọc được bảng playlists',
+              f'Bảng đang mở cho người lạ (mã {s}). Chạy lại supabase/setup.sql để bật phân quyền.')
+
     # Kho riêng tư luôn trả "Bucket not found" cho người chưa đăng nhập (dù kho có tồn tại),
     # nên ở đây chỉ kiểm tra được là KHÔNG lộ ra ngoài; việc kho có tồn tại được kiểm tra sau khi đăng nhập.
     s, body = call(url, key, 'POST', f'/storage/v1/object/list/{bucket}', {'prefix': '', 'limit': 5})
     check(s >= 400 or body == [], f'Người chưa đăng nhập KHÔNG xem được file trong kho "{bucket}"',
           'Kho đang lộ danh sách file. Chạy lại supabase/setup.sql.')
+    s, _ = call(url, key, 'POST', f'/storage/v1/object/sign/{bucket}/x/music/x.mp3', {'expiresIn': 60})
+    check(s >= 400, f'Người chưa đăng nhập KHÔNG tạo được link tải file trong kho "{bucket}"',
+          'Kho đang cho người lạ tạo link tải. Chạy lại supabase/setup.sql.')
     s, _ = call(url, key, 'GET', f'/storage/v1/object/public/{bucket}/x')
     check(s >= 400, f'Không tải được file qua đường link công khai của kho "{bucket}"',
           'Kho đang ở chế độ công khai. Chạy lại supabase/setup.sql.')
@@ -83,6 +101,12 @@ def main(config=CONFIG, env_file=ENV_FILE):
             if not missing:
                 n = len(sb.list_tracks())
                 check(True, f'Đọc được danh sách bài của bạn ({n} bài)')
+                try:
+                    sb._req('GET', '/rest/v1/tracks?select=liked,liked_at&limit=1')
+                    check(True, 'Bảng tracks có cột liked (đồng bộ bài đã thích giữa các máy)')
+                except ApiError as e:
+                    check(False, 'Bảng tracks có cột liked (đồng bộ bài đã thích giữa các máy)',
+                          f'{e.message}. Chạy lại TOÀN BỘ file supabase/setup.sql trong SQL Editor của Supabase.')
             try:
                 sb._req('POST', f'/storage/v1/object/list/{bucket}', {'prefix': f'{sb.uid}/', 'limit': 1})
                 check(True, f'Đã có kho "{bucket}" và bạn đọc được thư mục của mình')

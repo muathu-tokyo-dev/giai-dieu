@@ -3,8 +3,11 @@ mà không đụng tới project thật.
 
 Chỉ làm giống những API mà Giai Điệu dùng:
   POST   /auth/v1/token?grant_type=password | refresh_token      POST /auth/v1/logout
-  GET    /auth/v1/settings
+  GET    /auth/v1/settings                                      GET/PUT /auth/v1/user (user_metadata)
+  POST   /storage/v1/object/sign/<bucket>/<path>                 GET /storage/v1/object/sign/<bucket>/<path>?token=… (có Range)
   GET/POST/PATCH/DELETE /rest/v1/tracks                          (lọc id=eq.…, select, limit, offset)
+  GET/POST(upsert)/DELETE /rest/v1/playlists                     (kèm ràng buộc dữ liệu như setup.sql)
+  GET    /lrclib/api/search                                     (giả lập lrclib.net cho phần lời bài hát)
   POST   /storage/v1/object/<bucket>/<path>  (x-upsert)          DELETE /storage/v1/object/<bucket>
   GET    /storage/v1/object/authenticated/<bucket>/<path>        POST /storage/v1/object/list/<bucket>
   GET    /storage/v1/object/public/<bucket>/<path>
@@ -13,7 +16,7 @@ Có CORS để trang test trong trình duyệt gọi được. Với control=Tru
 dữ liệu (thêm / sửa / xóa bài, làm hết hạn token, giả lập máy chủ lỗi).
 Lưu ý: đây KHÔNG thay thế việc kiểm tra quy tắc phân quyền trên project Supabase thật.
 """
-import base64, datetime, json, threading, time, urllib.parse, uuid
+import base64, datetime, json, re, threading, time, urllib.parse, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = 'sb_publishable_test'
@@ -21,12 +24,14 @@ BUCKET = 'library'
 MAX_FILE = 50 * 1024 * 1024
 MIMES = {'audio/mpeg', 'audio/mp4', 'image/jpeg'}
 COLUMNS = ['id', 'owner', 'title', 'artist', 'album', 'track_no', 'duration', 'size', 'mime', 'audio_path',
-           'cover_path', 'source_name', 'sha256', 'created_at', 'updated_at']
+           'cover_path', 'source_name', 'sha256', 'created_at', 'updated_at', 'liked', 'liked_at']
+PL_COLUMNS = ['owner', 'id', 'name', 'track_ids', 'cover_path', 'created_at', 'updated_at']
+PL_ID = re.compile(r'^[0-9A-Za-z_-]{1,64}$')
 CORS = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-upsert, prefer, cache-control, x-client-info',
-    'Access-Control-Expose-Headers': 'Content-Length, Content-Type',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'apikey, authorization, content-type, x-upsert, prefer, cache-control, x-client-info, range',
+    'Access-Control-Expose-Headers': 'Content-Length, Content-Type, Content-Range, Accept-Ranges',
 }
 
 
@@ -37,7 +42,7 @@ def now_iso():
 class FakeSupabase:
     def __init__(self, control=False):
         self.control = control
-        self.users = {}            # email -> {id, password}
+        self.users = {}            # email -> {id, password, meta}
         self.reset()
         self.lock = threading.Lock()
         fake = self
@@ -46,10 +51,10 @@ class FakeSupabase:
             def log_message(self, *a):
                 pass
 
-            def _send(self, status, body=None, ctype='application/json'):
+            def _send(self, status, body=None, ctype='application/json', extra=None):
                 data = body if isinstance(body, bytes) else (b'' if body is None else json.dumps(body).encode())
                 self.send_response(status)
-                for k, v in CORS.items():
+                for k, v in {**CORS, **(extra or {})}.items():
                     self.send_header(k, v)
                 self.send_header('Content-Type', ctype)
                 self.send_header('Content-Length', str(len(data)))
@@ -62,12 +67,15 @@ class FakeSupabase:
                 with fake.lock:
                     fake.log.append((self.command, self.path))
                     out = fake.handle(self.command, self.path, self.headers, body)
-                self._send(*out)
+                try:
+                    self._send(*out)
+                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    pass                                   # trình duyệt tự ngắt (ví dụ dừng nghe trực tuyến giữa chừng)
 
             def do_OPTIONS(self):
                 self._send(204)
 
-            do_GET = do_POST = do_PATCH = do_DELETE = _handle
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _handle
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         self.url = f'http://127.0.0.1:{self.server.server_address[1]}'
@@ -77,8 +85,10 @@ class FakeSupabase:
         self.tokens = {}           # token -> (uid, hết hạn lúc)
         self.refresh = {}          # refresh token -> uid
         self.rows = []
+        self.playlists = []
         self.objects = {}          # (bucket, path) -> (bytes, mime)
         self.log = []              # (method, path) của mọi yêu cầu
+        self.signed = {}           # token -> (đường dẫn file, hết hạn lúc)
         self.token_ttl = 3600
         # Các "công tắc" để giả lập project chưa cài đặt / cài đặt sai / máy chủ lỗi
         self.disable_signup = True
@@ -87,6 +97,11 @@ class FakeSupabase:
         self.anon_can_read = False
         self.bucket_public = False
         self.fail_all = False
+        self.fail_sign = False     # không tạo được link tạm (app phải tải cả bài như cũ)
+        self.has_like_cols = True  # False: project chưa chạy lại setup.sql mới (chưa có cột liked)
+        self.has_playlists = True  # False: chưa có bảng playlists
+        self.lyrics = []           # kết quả trả về cho /lrclib/api/search (giả lập lrclib.net)
+        self.lyrics_fail = False
 
     def close(self):
         self.server.shutdown()
@@ -96,14 +111,14 @@ class FakeSupabase:
         if email in self.users:
             return self.users[email]['id']
         uid = str(uuid.uuid4())
-        self.users[email] = {'id': uid, 'password': password}
+        self.users[email] = {'id': uid, 'password': password, 'meta': {}}
         return uid
 
     def add_track(self, uid, row, audio=None, cover=None):
         """Thêm một bài (như tools/tai_len.py) cho tài khoản uid, kèm file nhạc / ảnh bìa nếu có."""
         tid = row.get('id') or str(uuid.uuid4())
         ext = '.m4a' if row.get('mime') == 'audio/mp4' else '.mp3'
-        r = {c: None for c in COLUMNS} | {'artist': '', 'album': '', 'track_no': 0, 'duration': 0, 'size': 0,
+        r = {c: None for c in COLUMNS} | {'artist': '', 'album': '', 'track_no': 0, 'duration': 0, 'size': 0, 'liked': False,
                                            'mime': 'audio/mpeg', 'source_name': tid, 'sha256': uuid.uuid4().hex}
         r |= row | {'id': tid, 'owner': uid, 'created_at': now_iso(), 'updated_at': now_iso(),
                     'audio_path': f'{uid}/music/{tid}{ext}'}
@@ -115,6 +130,43 @@ class FakeSupabase:
             self.objects[(BUCKET, r['cover_path'])] = (cover, 'image/jpeg')
         self.rows.append(r)
         return r
+
+    # ---------------------------------------------------------------
+    def _playlists(self, method, q, headers, data, uid):
+        if not self.has_playlists:
+            return 404, {'code': 'PGRST205', 'message': "Could not find the table 'public.playlists' in the schema cache"}
+        if not uid and not self.anon_can_read:
+            return 401, {'code': '42501', 'message': 'permission denied for table playlists'}
+        mine = [p for p in self.playlists if p['owner'] == uid or (not uid and self.anon_can_read)]
+        if 'id' in q:
+            pid = q['id'][0].removeprefix('eq.')
+            mine = [p for p in mine if p['id'] == pid]
+        if method == 'GET':
+            cols = q.get('select', ['*'])[0].split(',')
+            rows = sorted(mine, key=lambda p: p['created_at'])
+            off, lim = int(q.get('offset', [0])[0]), int(q.get('limit', [10 ** 9])[0])
+            return 200, [{c: p[c] for c in (PL_COLUMNS if cols == ['*'] else cols)} for p in rows[off:off + lim]]
+        if method == 'DELETE':
+            self.playlists = [p for p in self.playlists if p not in mine]
+            return 204, None
+        if method == 'POST':
+            if data.get('owner', uid) != uid:
+                return 403, {'code': '42501', 'message': 'new row violates row-level security policy for table "playlists"'}
+            ids, cover = data.get('track_ids') or [], data.get('cover_path')
+            ok = (isinstance(data.get('id'), str) and PL_ID.match(data['id']) and isinstance(data.get('name'), str)
+                  and 1 <= len(data['name']) <= 200 and len(ids) <= 20000 and all(isinstance(x, str) and PL_ID.match(x) for x in ids)
+                  and (cover is None or (cover.startswith(f'{uid}/playlists/') and '..' not in cover)))
+            if not ok:
+                return 400, {'code': '23514', 'message': 'new row for relation "playlists" violates check constraint "playlists_hop_le"'}
+            old = next((p for p in self.playlists if p['owner'] == uid and p['id'] == data['id']), None)
+            if old and 'merge-duplicates' not in headers.get('Prefer', ''):
+                return 409, {'code': '23505', 'message': 'duplicate key value violates unique constraint "playlists_pkey"'}
+            if old:
+                old.update({k: v for k, v in data.items() if k not in ('owner', 'created_at')}, updated_at=now_iso())
+            else:
+                self.playlists.append({'cover_path': None, 'created_at': now_iso(), **data, 'owner': uid, 'updated_at': now_iso()})
+            return 201, None
+        return 405, {'message': 'method not allowed'}
 
     # ---------------------------------------------------------------
     def _session(self, uid):
@@ -169,13 +221,21 @@ class FakeSupabase:
         if path == '/__control/revoke_sessions':      # thu hồi hẳn phiên đăng nhập (đổi mật khẩu, …)
             self.tokens, self.refresh = {}, {}
             return 200, {}
+        if path == '/__control/put_playlist':          # máy khác tạo / sửa playlist
+            uid = self.users[data['email']]['id']
+            row = {'owner': uid, 'cover_path': None, 'track_ids': [], 'created_at': now_iso(), **data['row'], 'updated_at': now_iso()}
+            self.playlists = [p for p in self.playlists if not (p['owner'] == uid and p['id'] == row['id'])] + [row]
+            return 200, {}
+        if path == '/__control/delete_playlist':
+            self.playlists = [p for p in self.playlists if p['id'] != data['id']]
+            return 200, {}
         if path == '/__control/set':
             for k, v in data.items():
                 setattr(self, k, v)
             return 200, {}
         if path == '/__control/state':
             rows = [{k: r[k] for k in COLUMNS} for r in self.rows]
-            return 200, {'rows': rows, 'objects': [k[1] for k in self.objects],
+            return 200, {'rows': rows, 'objects': [k[1] for k in self.objects], 'playlists': [dict(p) for p in self.playlists],
                          'log': [f'{m} {p}' for m, p in self.log if not p.startswith('/__control')]}
         return 404, {'message': 'unknown control'}
 
@@ -186,9 +246,14 @@ class FakeSupabase:
         data = json.loads(body) if body and ctype == 'application/json' else body
         if self.control and u.path.startswith('/__control/'):
             return self._control(method, u.path, data or {})
+        if u.path.startswith('/lrclib/api/'):          # giả lập lrclib.net: không cần khóa
+            if self.lyrics_fail:
+                return 503, {'message': 'Service Unavailable'}
+            return (200, self.lyrics) if u.path == '/lrclib/api/search' else (404, {'message': 'not found'})
         if self.fail_all:
             return 503, {'message': 'Service Unavailable'}
-        if headers.get('apikey') != KEY:
+        signed_get = method == 'GET' and u.path.startswith(f'/storage/v1/object/sign/{BUCKET}/')   # link tạm: không cần khóa
+        if headers.get('apikey') != KEY and not signed_get:
             return 401, {'message': 'Invalid API key'}
 
         if u.path == '/auth/v1/token':
@@ -207,12 +272,25 @@ class FakeSupabase:
             return 200, {'disable_signup': self.disable_signup, 'external': {'email': True}}
 
         uid = self._uid(headers)
+        if u.path == '/auth/v1/user':
+            if not uid:
+                return 401, {'message': 'invalid JWT'}
+            email, user = next((e, x) for e, x in self.users.items() if x['id'] == uid)
+            if method == 'PUT':
+                user['meta'].update(data.get('data') or {})
+            return 200, {'id': uid, 'email': email, 'user_metadata': dict(user['meta'])}
         if u.path == '/auth/v1/logout':
             if not uid:
                 return 401, {'message': 'invalid JWT'}
+            if q.get('scope', ['global'])[0] == 'local':     # chỉ phiên này
+                self.tokens.pop(headers.get('Authorization', '')[7:], None)
+                return 204, None
             self.tokens = {k: v for k, v in self.tokens.items() if v[0] != uid}
             self.refresh = {k: v for k, v in self.refresh.items() if v != uid}
             return 204, None
+
+        if u.path == '/rest/v1/playlists':
+            return self._playlists(method, q, headers, data, uid)
 
         if u.path == '/rest/v1/tracks':
             if not self.has_table:
@@ -226,8 +304,13 @@ class FakeSupabase:
             if 'id' in q:
                 tid = q['id'][0].removeprefix('eq.')
                 mine = [r for r in mine if r['id'] == tid]
+            no_col = (400, {'code': '42703', 'message': 'column tracks.liked does not exist'})
             if method == 'GET':
                 cols = q.get('select', ['*'])[0].split(',')
+                if not self.has_like_cols and ({'liked', 'liked_at'} & set(cols)):
+                    return no_col
+                if not self.has_like_cols and cols == ['*']:
+                    cols = [c for c in COLUMNS if c not in ('liked', 'liked_at')]
                 rows = sorted(mine, key=lambda r: r['created_at'])
                 off, lim = int(q.get('offset', [0])[0]), int(q.get('limit', [10 ** 9])[0])
                 return 200, [{c: r[c] for c in (COLUMNS if cols == ['*'] else cols)} for r in rows[off:off + lim]]
@@ -242,6 +325,8 @@ class FakeSupabase:
                 self.rows.append(row)
                 return 201, [row]
             if method == 'PATCH':
+                if not self.has_like_cols and ({'liked', 'liked_at'} & set(data)):
+                    return 400, {'code': 'PGRST204', 'message': "Could not find the 'liked' column of 'tracks' in the schema cache"}
                 if 'owner' in data and data['owner'] != uid:
                     return 403, {'code': '42501', 'message': 'new row violates row-level security policy'}
                 for r in mine:
@@ -264,6 +349,30 @@ class FakeSupabase:
                 return no_bucket
             obj = self.objects.get((BUCKET, urllib.parse.unquote(u.path.split(f'/public/{BUCKET}/', 1)[1])))
             return (200, obj[0], obj[1]) if obj else (400, {'statusCode': '404', 'error': 'not_found'})
+        sign_prefix = f'/storage/v1/object/sign/{BUCKET}/'
+        if u.path.startswith(sign_prefix):
+            name = urllib.parse.unquote(u.path[len(sign_prefix):])
+            if method == 'POST':                            # tạo link tạm
+                if not uid:
+                    return bad_jwt
+                if self.fail_sign:
+                    return 500, {'message': 'sign failed'}
+                if (BUCKET, name) not in self.objects or name.split('/')[0] != uid:
+                    return 400, {'statusCode': '404', 'error': 'not_found', 'message': 'Object not found'}
+                tok = uuid.uuid4().hex
+                self.signed[tok] = (name, time.time() + int(data.get('expiresIn', 60)))
+                return 200, {'signedURL': f'/object/sign/{BUCKET}/{urllib.parse.quote(name)}?token={tok}'}
+            tok = q.get('token', [''])[0]                   # mở link tạm: không cần đăng nhập
+            sig = self.signed.get(tok)
+            if not sig or sig[0] != name or sig[1] < time.time() or (BUCKET, name) not in self.objects:
+                return 400, {'statusCode': '400', 'error': 'InvalidSignature', 'message': 'invalid signature'}
+            data, mime = self.objects[(BUCKET, name)]
+            rng = headers.get('Range', '')
+            if rng.startswith('bytes='):
+                a, _, b = rng[6:].partition('-')
+                a = int(a or 0); b = min(int(b) if b else len(data) - 1, len(data) - 1)
+                return 206, data[a:b + 1], mime, {'Content-Range': f'bytes {a}-{b}/{len(data)}', 'Accept-Ranges': 'bytes'}
+            return 200, data, mime, {'Accept-Ranges': 'bytes'}
         auth_prefix = f'/storage/v1/object/authenticated/{BUCKET}/'
         if u.path.startswith(auth_prefix) and method == 'GET':
             if not uid:
@@ -286,7 +395,8 @@ class FakeSupabase:
             if not uid:
                 return bad_jwt
             obj = urllib.parse.unquote(u.path[len(prefix) + 1:])
-            if obj.split('/')[0] != uid:
+            parts = obj.split('/')
+            if parts[0] != uid or len(parts) < 3 or parts[1] not in ('music', 'covers', 'artists', 'profile', 'playlists'):
                 return 403, {'statusCode': '403', 'message': 'new row violates row-level security policy'}
             mime = headers.get('Content-Type', '')
             if mime not in MIMES:

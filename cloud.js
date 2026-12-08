@@ -8,7 +8,13 @@
 const Cloud = (() => {
   const SESSION_KEY = 'gd_session';
   const COLS = 'id,title,artist,album,track_no,duration,size,mime,audio_path,cover_path,sha256,created_at,updated_at';
+  const PL_COLS = 'id,name,track_ids,cover_path,created_at,updated_at';
   let cfg = null, session = null, refreshing = null;
+  // Tính năng cần bản supabase/setup.sql mới (cột liked, bảng playlists). Chưa chạy lại file đó thì app vẫn chạy,
+  // chỉ tạm không đồng bộ bài đã thích / playlist (và nhắc bạn chạy lại).
+  const features = { likes: true, playlists: true };
+  const missingColumn = e => e.code === '42703' || e.code === 'PGRST204' || /column .*(does not exist|could not find)/i.test(e.message);
+  const missingTable = e => e.code === 'PGRST205' || e.code === '42P01' || e.status === 404;
 
   class CloudError extends Error {
     constructor(status, message, code = '') { super(message); this.status = status; this.code = code; }
@@ -28,12 +34,28 @@ const Cloud = (() => {
     }
   }
 
+  /* Chỉ nhận cấu hình an toàn: Supabase qua HTTPS (mật khẩu và phiên đăng nhập không bao giờ đi qua kết nối
+     không mã hóa; http chỉ cho máy chủ thử nghiệm trên chính máy này), và khóa phải là khóa CÔNG KHAI:
+     lỡ dán nhầm khóa bí mật (secret / service_role) thì app từ chối dùng, không gửi nó đi đâu. */
+  function safeConfig(c) {
+    if (!c || typeof c.url !== 'string' || typeof c.publishableKey !== 'string') return false;
+    let u; try { u = new URL(c.url); } catch (e) { return false; }
+    const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+    if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return false;
+    if (/^sb_secret_/i.test(c.publishableKey) || jwtRole(c.publishableKey) === 'service_role') return false;
+    if (c.bucket != null && !/^[a-z0-9_-]{1,63}$/.test(c.bucket)) return false;
+    return true;
+  }
+  function jwtRole(k) {
+    try { return JSON.parse(atob(k.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).role; } catch (e) { return null; }
+  }
+
   // Đọc cấu hình công khai (URL + khóa công khai). Không có cấu hình thì tính năng đồng bộ bị tắt.
   async function init(url = 'supabase/config.json') {
     loadSession();
     try {
       const r = await fetch(url, { cache: 'no-cache' });
-      if (r.ok) { const c = await r.json(); if (c.url && c.publishableKey) cfg = { bucket: 'library', ...c, url: c.url.replace(/\/$/, '') }; }
+      if (r.ok) { const c = await r.json(); if (safeConfig(c)) cfg = { bucket: 'library', ...c, url: c.url.replace(/\/$/, '') }; }
     } catch (e) { /* không có mạng và chưa có bản lưu: vẫn chạy được phần nghe offline */ }
     return !!cfg;
   }
@@ -48,13 +70,14 @@ const Cloud = (() => {
     return new CloudError(res.status, msg, code);
   }
 
-  async function call(method, path, { body, headers = {}, auth = true, raw = false, retry = true } = {}) {
+  async function call(method, path, { body, blob, headers = {}, auth = true, raw = false, retry = true } = {}) {
     if (!cfg) throw new CloudError(0, 'Chưa cấu hình Supabase');
     const h = { apikey: cfg.publishableKey, ...headers };
     if (auth) h.Authorization = 'Bearer ' + await accessToken();
-    if (body !== undefined) { h['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
+    let payload = blob;                                    // blob: gửi nguyên file (tải ảnh lên kho)
+    if (body !== undefined) { h['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
     let res;
-    try { res = await fetch(cfg.url + path, { method, headers: h, body, cache: 'no-store' }); }
+    try { res = await fetch(cfg.url + path, { method, headers: h, body: payload, cache: 'no-store' }); }
     catch (e) { throw new CloudError(0, 'Không kết nối được, hãy kiểm tra mạng'); }
     if (!res.ok) {
       const err = await parseError(res);
@@ -62,7 +85,7 @@ const Cloud = (() => {
       // REST API trả 401; kho file trả 400/403 kèm thông báo "jwt …".
       if (auth && retry && session && (err.status === 401 || (err.status < 500 && /jwt|token/i.test(err.message)))) {
         await refresh(true);
-        return call(method, path, { body: body && JSON.parse(body), headers, auth, raw, retry: false });
+        return call(method, path, { body, blob, headers, auth, raw, retry: false });
       }
       throw err;
     }
@@ -108,18 +131,60 @@ const Cloud = (() => {
     return session.user;
   }
 
-  async function logout() {
-    try { if (session) await call('POST', '/auth/v1/logout', { retry: false }); } catch (e) { /* bỏ qua: vẫn xóa phiên trên máy */ }
+  // everywhere = false: chỉ đăng xuất máy này. true: thu hồi phiên trên MỌI thiết bị (ví dụ khi mất điện thoại);
+  // trường hợp này phải thành công, nếu không thì báo lỗi để bạn biết các máy khác vẫn còn đăng nhập.
+  async function logout(everywhere = false) {
+    try { if (session) await call('POST', `/auth/v1/logout?scope=${everywhere ? 'global' : 'local'}`, { retry: false }); }
+    catch (e) { if (everywhere) throw e; /* chỉ máy này: vẫn xóa phiên trên máy */ }
     setSession(null);
   }
 
   async function listTracks() {
     const rows = [], page = 1000;
+    let cols = COLS + ',liked,liked_at';                              // thử lại mỗi lần: có thể bạn vừa chạy lại setup.sql
+    features.likes = true;
     for (;;) {
-      const batch = await call('GET', `/rest/v1/tracks?select=${COLS}&order=created_at&limit=${page}&offset=${rows.length}`);
+      let batch;
+      try { batch = await call('GET', `/rest/v1/tracks?select=${cols}&order=created_at&limit=${page}&offset=${rows.length}`); }
+      catch (e) {
+        if (cols === COLS || !missingColumn(e)) throw e;
+        features.likes = false; cols = COLS; continue;                 // chưa có cột liked: đọc như bản cũ
+      }
       rows.push(...batch);
       if (batch.length < page) return rows;
     }
+  }
+
+  async function setLike(id, liked, at) {
+    try {
+      await call('PATCH', `/rest/v1/tracks?id=eq.${encodeURIComponent(id)}`,
+        { body: { liked: !!liked, liked_at: liked && at ? new Date(at).toISOString() : null }, headers: { Prefer: 'return=minimal' } });
+    } catch (e) { if (missingColumn(e)) features.likes = false; throw e; }
+  }
+
+  // Playlist: một dòng mỗi playlist, khóa (owner, id). Ghi bằng "upsert": tạo mới hoặc ghi đè bản trên máy chủ.
+  async function listPlaylists() {
+    const rows = [], page = 1000;
+    for (;;) {
+      let batch;
+      try { batch = await call('GET', `/rest/v1/playlists?select=${PL_COLS}&order=created_at&limit=${page}&offset=${rows.length}`); }
+      catch (e) { if (missingTable(e)) features.playlists = false; throw e; }
+      features.playlists = true;
+      rows.push(...batch);
+      if (batch.length < page) return rows;
+    }
+  }
+  async function savePlaylist(p) {
+    try {
+      await call('POST', '/rest/v1/playlists?on_conflict=owner,id', {
+        body: { owner: session.user.id, id: p.id, name: p.name, track_ids: p.trackIds, cover_path: p.cover || null,
+          created_at: new Date(p.createdAt || Date.now()).toISOString() },
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+    } catch (e) { if (missingTable(e)) features.playlists = false; throw e; }
+  }
+  async function deletePlaylist(id) {
+    try { await call('DELETE', `/rest/v1/playlists?id=eq.${encodeURIComponent(id)}`, { headers: { Prefer: 'return=minimal' } }); }
+    catch (e) { if (missingTable(e)) features.playlists = false; throw e; }
   }
 
   async function updateTrack(id, fields) {
@@ -156,6 +221,36 @@ const Cloud = (() => {
     }
   }
 
+  // Link tạm (mặc định 1 giờ, hết hạn thì app tự chuyển sang bản tải về) để thẻ <audio> phát thẳng từ kho, không phải chờ tải cả bài.
+  async function signUrl(path, expiresIn = 3600) {
+    const r = await call('POST', `/storage/v1/object/sign/${cfg.bucket}/${objectPath(path)}`, { body: { expiresIn } });
+    const u = r && (r.signedURL || r.signedUrl);
+    if (!u) throw new CloudError(500, 'Không tạo được link phát nhạc');
+    return /^https?:/.test(u) ? u : cfg.url + '/storage/v1' + (u.startsWith('/') ? u : '/' + u);
+  }
+
+  async function upload(path, blob, mime) {
+    await call('POST', `/storage/v1/object/${cfg.bucket}/${objectPath(path)}`,
+      { blob, headers: { 'Content-Type': mime, 'x-upsert': 'true', 'cache-control': '31536000' } });
+  }
+  async function remove(paths) {
+    const ps = paths.filter(Boolean);
+    if (ps.length) await call('DELETE', `/storage/v1/object/${cfg.bucket}`, { body: { prefixes: ps } });
+  }
+
+  // Hồ sơ (tên hiển thị, đường dẫn ảnh đại diện) lưu trong user_metadata của tài khoản Supabase.
+  async function getProfile() {
+    const u = await call('GET', '/auth/v1/user');
+    const m = (u && u.user_metadata) || {};
+    return { email: u && u.email, name: m.display_name || '', avatar: m.avatar_path || '' };
+  }
+  async function updateProfile(fields) {
+    const data = {};
+    if ('name' in fields) data.display_name = fields.name;
+    if ('avatar' in fields) data.avatar_path = fields.avatar;
+    await call('PUT', '/auth/v1/user', { body: { data } });
+  }
+
   const objectPath = p => p.split('/').map(encodeURIComponent).join('/');
 
   // Tải một file trong kho riêng tư. onProgress(đã tải, tổng) để hiện phần trăm.
@@ -175,7 +270,8 @@ const Cloud = (() => {
   }
 
   return {
-    init, login, logout, listTracks, updateTrack, deleteTrack, listArtistImages, artistFromObject, download, CloudError,
+    init, safeConfig, login, logout, listTracks, updateTrack, deleteTrack, listArtistImages, artistFromObject, download, CloudError,
+    signUrl, upload, remove, getProfile, updateProfile, setLike, listPlaylists, savePlaylist, deletePlaylist, features,
     get ready() { return !!cfg; },
     get user() { return session && session.user; },
     get loggedIn() { return !!session; },

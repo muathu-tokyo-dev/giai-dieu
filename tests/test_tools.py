@@ -1,5 +1,5 @@
 """Test cho tools/gan_anh_bia.py và tools/tai_len.py.   Chạy:  py -m unittest discover -s tests -v"""
-import contextlib, hashlib, urllib.parse, io, json, os, shutil, struct, sys, tempfile, unittest
+import contextlib, hashlib, urllib.error, urllib.parse, urllib.request, io, json, os, shutil, struct, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from PIL import Image                                          # noqa: E402
 from mutagen.id3 import ID3, TIT2, TPE1, TALB                  # noqa: E402
 from mutagen.mp4 import MP4, MP4Cover                          # noqa: E402
-import gan_anh_bia, kiem_tra_supabase, tai_len, tra_cuu        # noqa: E402
+import cau_hinh, gan_anh_bia, kiem_tra_supabase, tai_len, tra_cuu  # noqa: E402
 from fake_supabase import FakeSupabase, KEY                    # noqa: E402
 
 FRAME = b'\xff\xfb\x90\x00' + bytes(413)                       # khung MP3 128 kbps, 44.1 kHz
@@ -499,6 +499,17 @@ class KiemTraSupabaseTest(TempDir):
         self.assertNotIn('✗', out)
         self.assertIn('Project đã sẵn sàng', out)
         self.assertIn('Đọc được danh sách bài của bạn (0 bài)', out)
+        self.assertIn('✓ Đã có bảng playlists', out)
+        self.assertIn('✓ Người chưa đăng nhập KHÔNG đọc được bảng playlists', out)
+        self.assertIn('✓ Bảng tracks có cột liked', out)
+
+    def test_chua_chay_lai_setup_sql_moi(self):
+        self.fake.has_playlists = False; self.fake.has_like_cols = False
+        code, out = self.check()
+        self.assertEqual(code, 1)
+        self.assertIn('✗ Đã có bảng playlists', out)
+        self.assertIn('✗ Bảng tracks có cột liked', out)
+        self.assertIn('✓ Đọc được danh sách bài của bạn', out, 'bảng tracks cũ vẫn dùng được')
 
     def test_project_moi_chua_cai_dat(self):
         self.fake.disable_signup = False; self.fake.has_table = False; self.fake.has_bucket = False
@@ -513,9 +524,11 @@ class KiemTraSupabaseTest(TempDir):
         self.fake.anon_can_read = True; self.fake.bucket_public = True
         self.fake.objects[('library', 'u/music/a.mp3')] = (b'x', 'audio/mpeg')
         self.fake.rows.append({'id': '1', 'owner': 'u', 'created_at': 0})
+        self.fake.playlists.append({'id': 'p', 'owner': 'u', 'name': 'x', 'track_ids': [], 'cover_path': None, 'created_at': 0, 'updated_at': 0})
         code, out = self.check()
         self.assertEqual(code, 1)
         self.assertIn('✗ Người chưa đăng nhập KHÔNG đọc được bảng tracks', out)
+        self.assertIn('✗ Người chưa đăng nhập KHÔNG đọc được bảng playlists', out)
         self.assertIn('✗ Người chưa đăng nhập KHÔNG xem được file', out)
 
     def test_sai_mat_khau_va_khong_co_env(self):
@@ -777,6 +790,145 @@ class TraCuuTest(TempDir):
         self.assertEqual(code, 0, out)
         self.assertTrue((self.tmp / 'ket-qua' / 'Vũ - Lạ Lùng.mp3').is_file())
         self.assertIn('Không tra cứu trên mạng', out)
+
+
+
+# ======================================================================
+class BaoMatTest(TempDir):
+    """Các lớp bảo vệ: chỉ tải qua https, không dùng khóa bí mật, không lộ bí mật trong repo, CSP và SQL."""
+
+    def test_tra_cuu_chi_tai_qua_https(self):
+        for url in ('file:///C:/Windows/win.ini', 'http://example.com/a.jpg', 'ftp://x/y', '/etc/passwd', ''):
+            with self.assertRaises(tra_cuu.LookupFailed, msg=url):
+                tra_cuu.http_bytes(url)
+            with self.assertRaises(tra_cuu.LookupFailed, msg=url):
+                tra_cuu.http_json(url)
+
+    def test_tra_cuu_gioi_han_dung_luong(self):
+        class Resp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): self.close()
+        big = b'x' * (tra_cuu.MAX_IMAGE + 10)
+        with mock.patch.object(tra_cuu._opener, 'open', return_value=Resp(big)):
+            with self.assertRaisesRegex(tra_cuu.LookupFailed, 'quá lớn'):
+                tra_cuu.http_bytes('https://example.com/a.jpg')
+        with mock.patch.object(tra_cuu._opener, 'open', return_value=Resp(b'{"ok": 1}')):
+            self.assertEqual(tra_cuu.http_json('https://example.com/x'), {'ok': 1})
+
+    def test_khong_theo_chuyen_huong_sang_http(self):
+        h = tra_cuu._HttpsOnlyRedirect()
+        req = urllib.request.Request('https://example.com/a')
+        with self.assertRaises(urllib.error.URLError):
+            h.redirect_request(req, None, 302, 'Found', {}, 'http://example.com/a')
+        self.assertIsNotNone(h.redirect_request(req, None, 302, 'Found', {}, 'https://cdn.example.com/a'))
+
+    def test_cau_hinh_supabase_an_toan(self):
+        import base64
+        jwt = lambda role: 'x.' + base64.urlsafe_b64encode(json.dumps({'role': role}).encode()).decode().rstrip('=') + '.y'
+        ok = cau_hinh.supabase_problem
+        self.assertIsNone(ok('https://abc.supabase.co', 'sb_publishable_abc'))
+        self.assertIsNone(ok('https://abc.supabase.co', jwt('anon')))
+        self.assertIsNone(ok('http://127.0.0.1:5000', KEY), 'máy chủ thử trên chính máy này')
+        self.assertIn('https://', ok('http://abc.supabase.co', 'sb_publishable_abc'))
+        self.assertIn('https://', ok('file:///x', 'sb_publishable_abc'))
+        self.assertIn('BÍ MẬT', ok('https://abc.supabase.co', 'sb_secret_abc'))
+        self.assertIn('BÍ MẬT', ok('https://abc.supabase.co', jwt('service_role')))
+        self.assertIn('Thiếu', ok('https://abc.supabase.co', ''))
+
+    def test_tai_len_tu_choi_cau_hinh_khong_an_toan_truoc_khi_hoi_mat_khau(self):
+        lib = self.tmp / 'lib'; lib.mkdir()
+        for url, key in (('http://example.com', 'sb_publishable_x'), ('https://example.com', 'sb_secret_x')):
+            cfg = self.tmp / 'config.json'
+            cfg.write_text(json.dumps({'url': url, 'publishableKey': key}), encoding='utf-8')
+            with mock.patch('builtins.input', side_effect=AssertionError('không được hỏi email')), \
+                 mock.patch('getpass.getpass', side_effect=AssertionError('không được hỏi mật khẩu')):
+                code, out = run(tai_len.main, ['--dir', str(lib), '--config', str(cfg), '--env-file', str(self.tmp / 'khong-co.env')])
+            self.assertEqual(code, 2, out)
+            self.assertIn('Không dùng cấu hình Supabase này', out)
+
+    def test_kiem_tra_tu_choi_khoa_bi_mat_khong_goi_mang(self):
+        cfg = self.tmp / 'config.json'
+        cfg.write_text(json.dumps({'url': 'https://abc.supabase.co', 'publishableKey': 'sb_secret_x'}), encoding='utf-8')
+        with mock.patch('urllib.request.urlopen', side_effect=AssertionError('không được gửi khóa bí mật đi')):
+            code, out = run(lambda argv: kiem_tra_supabase.main(cfg, self.tmp / 'khong-co.env'), [])
+        self.assertEqual(code, 1, out)
+        self.assertIn('✗ supabase/config.json dùng https:// và khóa công khai', out)
+
+    # ---------- repo ----------
+    def tracked(self):
+        import subprocess
+        try:
+            out = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest('không có git')
+        return [ROOT / f for f in out.decode('utf-8').split('\0') if f]
+
+    def test_repo_khong_chua_bi_mat_va_nhac(self):
+        import base64, re
+        files = self.tracked()
+        self.assertTrue(files)
+        bad = []
+        for f in files:
+            rel = f.relative_to(ROOT).as_posix()
+            if rel == '.env' or rel.startswith(('music/', 'music-library/', '.cache/')) or f.suffix.lower() in ('.mp3', '.m4a'):
+                bad.append(f'{rel}: không được đưa lên GitHub')
+            if not f.is_file() or f.suffix.lower() in ('.png', '.jpg'):
+                continue
+            text = f.read_text(encoding='utf-8', errors='ignore')
+            for m in re.finditer(r'sb_secret_[A-Za-z0-9_-]{8,}', text):
+                bad.append(f'{rel}: khóa bí mật {m.group()[:14]}…')
+            for m in re.finditer(r'eyJ[A-Za-z0-9_-]{10,}\.([A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}', text):
+                try:
+                    part = m.group(1)
+                    if json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4))).get('role') == 'service_role':
+                        bad.append(f'{rel}: khóa service_role')
+                except ValueError:
+                    pass
+            for m in re.finditer(r'^[ \t]*SUPABASE_PASSWORD[ \t]*=[ \t]*([^\s#]+)', text, re.M):
+                if m.group(1) not in ('...', '…') and rel != 'tests/test_tools.py':   # mẫu để trống / "…" thì được
+                    bad.append(f'{rel}: có mật khẩu')
+        self.assertEqual(bad, [])
+        ignore = (ROOT / '.gitignore').read_text(encoding='utf-8').split()
+        for need in ('.env', 'music/', 'music-library/', '.cache/'):
+            self.assertIn(need, ignore)
+
+    def test_cau_hinh_app_va_csp_khop_nhau(self):
+        import re
+        cfg = json.loads((ROOT / 'supabase' / 'config.json').read_text(encoding='utf-8'))
+        self.assertIsNone(cau_hinh.supabase_problem(cfg['url'], cfg['publishableKey']))
+        html = (ROOT / 'index.html').read_text(encoding='utf-8')
+        csp = re.search(r'http-equiv="Content-Security-Policy" content="([^"]+)"', html).group(1)
+        rules = {r.split()[0]: r.split()[1:] for r in csp.split(';') if r.strip()}
+        url = cfg['url'].rstrip('/')
+        self.assertEqual(rules['default-src'], ["'none'"])
+        self.assertEqual(rules['script-src'], ["'self'"], 'không cho mã nhúng / eval / mã từ trang khác')
+        self.assertEqual(rules['connect-src'], ["'self'", url, 'https://lrclib.net'], 'chỉ kết nối tới app, project Supabase và LRCLIB')
+        self.assertIn(url, rules['media-src'])
+        for d in ('object-src', 'base-uri', 'form-action'):
+            self.assertEqual(rules[d], ["'none'"], d)
+        self.assertNotRegex(html, r'<script(?![^>]*\bsrc=)', 'không có mã JavaScript viết thẳng trong index.html')
+        self.assertNotRegex(html, r'\son[a-z]+=', 'không có thuộc tính onclick=… trong index.html')
+        self.assertIn('name="referrer" content="no-referrer"', html)
+
+    def test_setup_sql(self):
+        sql = (ROOT / 'supabase' / 'setup.sql').read_text(encoding='utf-8')
+        for need in ('enable row level security', 'revoke all on public.tracks from anon',
+                     'revoke truncate, references, trigger on public.tracks from authenticated',
+                     "starts_with(audio_path, owner::text || '/music/')", "public, file_size_limit",
+                     "array['music', 'covers', 'artists', 'profile', 'playlists']",
+                     'alter table public.playlists enable row level security', 'revoke all on public.playlists from anon',
+                     'revoke truncate, references, trigger on public.playlists from authenticated',
+                     "starts_with(cover_path, owner::text || '/playlists/')",
+                     'add column if not exists liked boolean'):
+            if need == "public, file_size_limit":
+                self.assertRegex(sql, r"values \('library', 'library', false"); continue
+            self.assertIn(need, sql)
+        self.assertNotIn('service_role', sql.replace('(service_role / secret)', ''), 'không cấp quyền gì cho service_role')
+        try:
+            import pglast
+        except ImportError:
+            self.skipTest('chưa cài pglast')
+        pglast.parse_sql(sql)
 
 
 if __name__ == '__main__':

@@ -193,3 +193,98 @@ async function readTags(file) {
   } catch (e) { console.warn('tag', e); }
   return finishTags(t, file.name || '');
 }
+
+/* ---------------- lời bài hát ---------------- */
+/* Đọc lời dạng LRC: "[01:02.34]Lời hát" → [{ t: 62.34, l: 'Lời hát' }], sắp theo thời gian.
+   Hỗ trợ nhiều mốc trên một dòng ("[00:10.00][01:20.00]Điệp khúc"), [offset:±ms], mốc theo từng chữ "<00:01.20>"
+   (bỏ đi, chỉ giữ mốc của dòng), bỏ qua các dòng thông tin như [ar:…], [ti:…]. */
+function parseLRC(text) {
+  const out = [];
+  let offset = 0;
+  const tag = /^\s*\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]/;
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const off = raw.match(/^\s*\[offset:\s*([+-]?\d+)\s*\]/i);
+    if (off) { offset = +off[1] / 1000; continue; }
+    const ts = [];
+    let rest = raw, m;
+    while ((m = rest.match(tag))) { ts.push(+m[1] * 60 + parseFloat(m[2].replace(':', '.'))); rest = rest.slice(m[0].length); }
+    if (!ts.length) continue;
+    const l = rest.replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, '').replace(/\s+/g, ' ').trim();
+    for (const t of ts) if (isFinite(t)) out.push({ t, l });
+  }
+  // offset dương: lời hiện SỚM hơn (theo chuẩn LRC)
+  return out.map(x => ({ t: Math.max(0, x.t - offset), l: x.l })).sort((a, b) => a.t - b.t);
+}
+// Dòng đang hát tại thời điểm time (giây): dòng cuối cùng đã bắt đầu; -1 nếu chưa tới dòng đầu.
+// lead: hiện sớm một chút cho khớp với lúc nghe thấy.
+function lyricIndex(lines, time, lead = 0.15) {
+  let lo = 0, hi = lines.length - 1, ans = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (lines[mid].t <= time + lead) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+  return ans;
+}
+/* Chọn kết quả khớp nhất trong danh sách LRCLIB trả về. Không lấy bừa: tên bài phải khớp, và nếu biết thời lượng
+   thì bản lời phải dài gần bằng bài (lệch nhiều là bản khác: remix, live…). Ưu tiên lời có mốc thời gian. */
+function bestLyrics(list, want) {
+  const title = norm(want.title).replace(/\s*[([].*?[)\]]\s*/g, ' ').trim();
+  const flat = s => norm(s).replace(/[^a-z0-9]/g, '');          // "Sơn Tùng M-TP" = "Son Tung MTP" = "sontungmtp"
+  const arts = (want.artists || []).map(flat).filter(a => a.length >= 2);
+  let best = null, bestScore = -1;
+  for (const c of Array.isArray(list) ? list : []) {
+    if (!c || typeof c !== 'object') continue;
+    const synced = typeof c.syncedLyrics === 'string' && c.syncedLyrics.trim() ? c.syncedLyrics : '';
+    const plain = typeof c.plainLyrics === 'string' && c.plainLyrics.trim() ? c.plainLyrics : '';
+    if (!synced && !plain && !c.instrumental) continue;
+    const ct = norm(c.trackName || c.name || '').replace(/\s*[([].*?[)\]]\s*/g, ' ').trim();
+    if (!ct || !title) continue;
+    let score;
+    if (ct === title) score = 4;
+    else if ((ct.includes(title) || title.includes(ct)) && arts.length) score = 2;   // gần đúng tên: phải biết nghệ sĩ
+    else continue;
+    const ca = flat(c.artistName || '');
+    if (arts.length) {                                            // biết nghệ sĩ: phải đúng nghệ sĩ
+      if (!arts.some(a => ca.includes(a) || (ca.length >= 2 && a.includes(ca)))) continue;
+      score += 3;
+    }
+    if (want.duration > 0 && c.duration > 0) {
+      const d = Math.abs(want.duration - c.duration);
+      if (d > 8) continue;
+      score += 2 - d / 4;
+    }
+    if (synced) score += 2;
+    if (score > bestScore) { best = c; bestScore = score; }
+  }
+  return bestScore >= 3 ? best : null;
+}
+
+/* ---------------- màu chủ đạo của ảnh bìa (như Spotify) ---------------- */
+/* data: các điểm ảnh RGBA của ảnh bìa đã thu nhỏ. Gom các điểm có màu gần nhau, mỗi điểm được tính trọng số theo độ
+   rực: màu nổi bật thắng nền xám / đen / trắng nếu chiếm từ khoảng 1/10 ảnh. Trả về [r, g, b], hoặc null. */
+function pickColor(data) {
+  const groups = new Map();
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    if (data[i + 3] < 128) continue;
+    const r = data[i], g = data[i + 1], b = data[i + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510;
+    const sat = mx === mn ? 0 : (mx - mn) / (255 - Math.abs(mx + mn - 255));
+    const wt = l < 0.08 || l > 0.94 ? 0.05 : 0.3 + sat * sat * 3;
+    const k = (r >> 5) << 6 | (g >> 5) << 3 | (b >> 5);
+    let e = groups.get(k);
+    if (!e) groups.set(k, e = [0, 0, 0, 0]);
+    e[0] += r * wt; e[1] += g * wt; e[2] += b * wt; e[3] += wt;
+  }
+  let best = null;
+  for (const e of groups.values()) if (!best || e[3] > best[3]) best = e;
+  return best ? [0, 1, 2].map(j => Math.round(best[j] / best[3])) : null;
+}
+// Đổi màu cho hợp nền tối của app: giữ sắc màu, đặt độ sáng = light, giảm độ rực quá gắt. Trả về "#rrggbb".
+function uiColor(rgb, light = 0.34) {
+  let [r, g, b] = rgb.map(v => Math.min(255, Math.max(0, v)) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  const l0 = (mx + mn) / 2, s = Math.min(0.72, d ? d / (1 - Math.abs(2 * l0 - 1)) : 0);
+  const c = (1 - Math.abs(2 * light - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = light - c / 2;
+  [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return '#' + [r, g, b].map(v => Math.round((v + m) * 255).toString(16).padStart(2, '0')).join('');
+}
