@@ -266,10 +266,15 @@ function coverColor(key) {
     img.src = u;
   })).catch(() => null);
   colorCache.set(key, p);
+  // Không nhớ kết quả hỏng (ví dụ iOS trả về canvas trống khi app đang chạy nền), để lần sau tính lại.
+  p.then(rgb => { if (!rgb && colorCache.get(key) === p) colorCache.delete(key); });
   return p;
 }
+/* Đổi bài từ màn hình khóa thì app đang chạy nền: iOS không vẽ ảnh lên canvas lúc đó (ra ảnh trống),
+   nên chưa tô màu ngay mà đợi lúc quay lại app (xem visibilitychange bên dưới). */
 function tintPlayer(t) {
   if (t.id === lastColorId) return;
+  if (document.hidden) { lastColorId = null; return; }
   lastColorId = t.id;
   const g = GRADS[hash(t.album || t.title) % GRADS.length];      // trong lúc chờ (hoặc bài không có ảnh): màu theo tên
   player.style.setProperty('--pc', g[0] + '66'); $('#mini').style.removeProperty('--mc');
@@ -1312,6 +1317,7 @@ document.addEventListener('visibilitychange', () => {
     return;
   }
   updateTimerTxt();
+  if (cur()) tintPlayer(cur());
   if (resumeOnReturn && cur() && audio.paused) {
     if (S.needsLoad) loadTrack(true, S.pendingPos);
     else audio.play().then(() => toast('Tiếp tục phát', 1500)).catch(() => {});

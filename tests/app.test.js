@@ -438,6 +438,21 @@ test('[màu] trình phát, thanh phát nhỏ và đầu trang lấy màu theo �
   await w.eval('dbPut')('art', blue, id); w.eval('dropArtUrl')(id);
   w.startQueue([id], 0);
   await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc') === w.uiColor([34, 85, 221], 0.36), 3000, 'không tính lại màu khi đổi ảnh');
+  // đổi bài từ màn hình khóa (app chạy nền): quay lại app thì phải có màu của bài mới
+  const id2 = autoIds['Khác 2'];
+  await w.eval('dbPut')('art', await pngFile(64, 64), id2); S().artIds.add(id2); w.eval('dropArtUrl')(id2);
+  // như iOS: lúc app chạy nền, vẽ ảnh lên canvas chỉ ra ảnh trống
+  const C2D = w.CanvasRenderingContext2D.prototype, realGet = C2D.getImageData;
+  C2D.getImageData = function (x, y, cw, ch) { return new w.ImageData(cw, ch); };
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => true });
+  w.startQueue([id2], 0);
+  await new Promise(r => setTimeout(r, 300));
+  C2D.getImageData = realGet;
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
+  w.document.dispatchEvent(new w.Event('visibilitychange'));
+  await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc') === want, 3000,
+    'quay lại app mà chưa đổi màu theo bài mới: ' + w.document.querySelector('#player').style.getPropertyValue('--pc'));
+  delete w.document.hidden;
   w.document.querySelector('#audio').pause();
 });
 
