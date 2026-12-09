@@ -279,30 +279,75 @@ test('[app] hồ sơ khi chưa đăng nhập: đổi tên, ảnh đại diện (
   w.setTab('home');
 });
 
-test('[app] máy tính: thanh tìm kiếm ở Trang chủ, ảnh ở tab Tìm kiếm không quá to', async () => {
-  ok(getComputedStyle(view().querySelector('.sbox.wide-only') || w.document.body).display === 'none' || !view().querySelector('.sbox.wide-only'),
-    'điện thoại: không hiện thanh tìm kiếm ở Trang chủ');
+test('[app] máy tính: sidebar, thanh tìm kiếm ở trên, thanh phát dưới; ảnh ở tab Tìm kiếm không quá to', async () => {
+  const shown = sel => { const el = w.document.querySelector(sel); return !!el && getComputedStyle(el).display !== 'none'; };
+  ok(!shown('#side') && !shown('#topbar') && shown('#tabs'), 'điện thoại: chỉ có thanh tab ở dưới');
   frame.style.width = '1100px';
   try {
     await until(() => w.innerWidth >= 1000);
     w.render();
-    const box = view().querySelector('.sbox.wide-only');
-    ok(box && getComputedStyle(box).display !== 'none', 'máy tính: thiếu thanh tìm kiếm');
-    const hq = view().querySelector('#hq'); hq.focus(); hq.value = 'hoyo';
-    hq.dispatchEvent(new Event('input'));
-    ok(view().querySelector('#hres').textContent.includes('HOYO-MiX'), 'không hiện kết quả tìm kiếm');
-    ok(w.document.activeElement === view().querySelector('#hq'), 'mất con trỏ khi gõ');
+    ok(shown('#side') && shown('#topbar') && !shown('#tabs'), 'máy tính: thiếu sidebar / thanh trên');
+    ok(shown('.mini-c') && shown('#dSeek'), 'máy tính: thiếu nút điều khiển + thanh thời lượng ở thanh phát');
+    const side = w.document.querySelector('#sideList');
+    ok(side.textContent.includes('Bài hát đã thích'), 'sidebar thiếu playlist');
+    const tq = w.document.querySelector('#tq'); tq.focus(); tq.value = 'hoyo';
+    tq.dispatchEvent(new Event('input'));
+    eq(S().tab, 'search', 'gõ ở thanh trên phải chuyển sang Tìm kiếm');
+    ok(view().querySelector('#sres').textContent.includes('HOYO-MiX'), 'không hiện kết quả tìm kiếm');
+    ok(w.document.activeElement === tq, 'mất con trỏ khi gõ');
     w.render();
-    ok(w.document.activeElement === view().querySelector('#hq'), 'vẽ lại làm mất con trỏ');
-    hq.value = ''; hq.dispatchEvent(new Event('input'));
-    ok(view().querySelector('#hres').textContent.includes('Mới thêm'), 'xóa từ khóa phải hiện lại Trang chủ');
-    w.setTab('search');
+    ok(w.document.activeElement === tq, 'vẽ lại làm mất con trỏ');
+    tq.value = ''; tq.dispatchEvent(new Event('input'));
     const cover = await until(() => view().querySelector('.grid .card .cover'));
     ok(cover.getBoundingClientRect().width <= 160, 'ảnh nghệ sĩ quá to trên máy tính: ' + cover.getBoundingClientRect().width);
-  } finally { frame.style.width = '390px'; S().hq = ''; w.setTab('home'); }
+    side.querySelector('[data-go="liked"]').click();
+    eq(w.eval('route()').v, 'liked', 'bấm playlist ở sidebar');
+    ok(side.querySelector('[data-go="liked"]').classList.contains('on'), 'sidebar phải đánh dấu playlist đang mở');
+    w.document.querySelector('#tBack').click();
+    eq(S().stack.length, 0, 'nút quay lại ở thanh trên');
+  } finally { frame.style.width = '390px'; S().q = ''; w.setTab('home'); }
   await until(() => w.innerWidth < 400);
   const cover = view().querySelector('.hscroll .card .cover') || view().querySelector('.cover');
   ok(cover, 'thiếu ảnh');
+});
+
+test('[app] thanh thời lượng tự vẽ: bấm để tua, phím mũi tên; âm lượng nhớ lại', async () => {
+  const sk = w.document.querySelector('#seek');
+  eq(sk.getAttribute('role'), 'slider'); ok(sk.querySelector('.fill') && sk.querySelector('.knob'), 'thiếu phần vẽ của thanh');
+  const t = S().tracks[0];
+  w.startQueue([t.id], 0, { from: 'test' }); w.openPlayer();
+  try {
+    await until(() => w.document.querySelector('#audio').duration > 0, 4000, 'bài không tải được');
+    const r = sk.getBoundingClientRect(), y = r.top + r.height / 2;
+    const ev = (type, x) => sk.dispatchEvent(new w.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 3, pointerType: 'touch', button: 0, clientX: x, clientY: y }));
+    ev('pointerdown', r.left + r.width * 0.5); ev('pointerup', r.left + r.width * 0.5);
+    const a = w.document.querySelector('#audio');
+    near(a.currentTime / a.duration, 0.5, 0.03, 'bấm giữa thanh phải tua tới giữa bài');
+    ok(sk.style.getPropertyValue('--p').startsWith('5'), 'phần đã chạy: ' + sk.style.getPropertyValue('--p'));
+    sk.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    ok(a.currentTime < 0.2, 'phím Home phải về đầu bài');
+  } finally { w.eval('audio').pause(); w.closePlayer(); }
+  if (w.eval('volOK')) {
+    w.eval('VOL.v = 0.6; VOL.muted = false; applyVol(true)');
+    near(w.eval('audio').volume, 0.36, 0.01, 'âm lượng theo thang bình phương');
+    w.toggleMute(); eq(w.eval('audio').volume, 0, 'tắt tiếng');
+    ok(JSON.parse(w.localStorage.getItem('gd_vol')).muted, 'phải nhớ trạng thái tắt tiếng');
+    w.toggleMute(); near(w.eval('audio').volume, 0.36, 0.01, 'bật lại tiếng về mức cũ');
+  }
+});
+
+test('[app] lời chào tự gõ đổi thứ tiếng; ảnh bìa vẽ sẵn cho mọi playlist tâm trạng; màn hình chờ đã ẩn', async () => {
+  w.setTab('home');
+  const h1 = view().querySelector('#greet');
+  ok(h1 && h1.classList.contains('tw'), 'thiếu lời chào');
+  ok(/^Chào buổi (sáng|trưa|chiều|tối)$/.test(h1.getAttribute('aria-label')), 'nhãn đọc màn hình: ' + h1.getAttribute('aria-label'));
+  await until(() => { const sp = w.document.querySelector('#splash'); return !sp || sp.classList.contains('out'); }, 2000, 'màn hình chờ chưa ẩn');
+  for (const m of w.eval('MOODS').map(m => m.id).concat(['today', 'discover'])) {
+    const r = await fetch('../icons/st/' + m + '.jpg');
+    ok(r.ok && (r.headers.get('content-type') || '').includes('image'), 'thiếu ảnh bìa icons/st/' + m + '.jpg');
+  }
+  const sw = await (await fetch('../sw.js')).text();
+  ok(sw.includes("'today', 'discover'") && w.eval('MOODS').every(m => sw.includes(`'${m.id}'`)), 'sw.js phải lưu sẵn ảnh bìa tâm trạng');
 });
 
 test('[app] màn hình khóa: nút bài trước / phát-tạm dừng / bài sau, không có tua ±10 giây', async () => {

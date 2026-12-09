@@ -1,8 +1,9 @@
 // Lưu giao diện app vào bộ nhớ đệm để mở được khi không có mạng.
 // Khi sửa code, tăng số phiên bản để iPhone tải bản mới.
-const CACHE = 'giaidieu-v13';
+const CACHE = 'giaidieu-v14';
 const ASSETS = ['./', 'index.html', 'style.css', 'lib.js', 'cloud.js', 'app.js', 'manifest.json', 'supabase/config.json',
-  'icons/logo.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+  'icons/logo.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  ...['chill', 'motivation', 'running', 'gaming', 'focus', 'party', 'night', 'today', 'discover'].map(n => `icons/st/${n}.jpg`)];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

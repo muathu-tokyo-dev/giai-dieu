@@ -58,7 +58,12 @@ const IC = {
   drag: ['s', '<path d="M4 9h16M4 15h16"/>'],
   check: ['s', '<path d="M5 12.5l4.5 4.5L19 7.5"/>'],
   minus: ['s', '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'],
-  select: ['s', '<rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="M14 6.5h7M14 17.5h7"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M4.8 17.6l1.5 1.5 2.6-2.8"/>'],
+  cast: ['s', '<path d="M6 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/><path d="M12 14.5l5 6.5H7z"/>'],
+  expand: ['s', '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'],
+  vol: ['s', '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>'],
+  vol1: ['s', '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>'],
+  volx: ['s', '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>'],
+  select: ['s','<rect x="3" y="3" width="7" height="7" rx="1.5"/><path d="M14 6.5h7M14 17.5h7"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M4.8 17.6l1.5 1.5 2.6-2.8"/>'],
 };
 function ic(n, cls = '') { const d = IC[n]; return `<svg class="ic ${d[0]} ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d[1]}</svg>`; }
 
@@ -123,7 +128,7 @@ const S = {
   syncing: false,
   queue: [], orig: null, qi: -1, shuffle: false, repeat: 'off', from: '',
   autoplay: true, autoStart: -1, // tự động phát bài tương tự; autoStart: vị trí bài tự thêm đầu tiên trong danh sách chờ (-1: không có)
-  tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '', hq: '',
+  tab: 'home', stack: [], lib: 'songs', sort: 'title', q: '',
   me: { name: '', avatar: '', got: '' }, // hồ sơ: tên hiển thị, ảnh đại diện trên Supabase (và bản nào đã tải về)
   lists: [], needsLoad: false, pendingPos: 0, sleepTimer: null, sleepAt: 0, sleepEnd: false,
 };
@@ -948,8 +953,11 @@ function station(id) {
   if (st) { st.id = id; A.lists.set(id, st); }
   return st;
 }
+// Ảnh vẽ theo chủ đề (tools/tao_anh_tram.py) cho playlist theo tâm trạng, Gợi ý hôm nay, Khám phá lại.
+const stationArt = st => st.kind === 'mood' ? st.id.slice(5) : st.kind === 'today' || st.kind === 'discover' ? st.kind : '';
 function stationCover(st, size = '') {
-  if (st.kind === 'mood') return `<div class="cover ${size} st" style="background:linear-gradient(135deg,${st.c[0]},${st.c[1]})">${ic(st.icon)}<b>${esc(st.short)}</b></div>`;
+  const art = stationArt(st);
+  if (art) return `<div class="cover ${size} st art" style="background-image:url(icons/st/${encodeURIComponent(art)}.jpg),linear-gradient(135deg,${st.c[0]},${st.c[1]})"><b>${esc(st.short)}</b></div>`;
   const ids = st.kind === 'radio' ? [st.ids[0]] : st.ids;
   return `<div class="stc ${size}">${st.kind === 'radio' ? coverHTML(S.byId.get(ids[0]), size) : mosaicHTML(ids, size, st.icon, st.title)}<span class="stl" style="background:${st.c[0]}">${ic(st.icon, 'xs')} ${esc(st.short)}</span></div>`;
 }
@@ -1113,15 +1121,96 @@ if ('mediaSession' in navigator) {
 }
 
 /* ---------------- giao diện trình phát ---------------- */
-const seek = $('#seek');
-let seeking = false;
-seek.addEventListener('input', () => { seeking = true; const d = audio.duration || (cur() || {}).duration || 0;
-  seek.style.setProperty('--p', seek.value / 10 + '%'); $('#tCur').textContent = fmt(seek.value / 1000 * d); });
-seek.addEventListener('change', () => {
-  seeking = false;
-  if (S.needsLoad) { S.pendingPos = seek.value / 1000 * ((cur() || {}).duration || 0); updateProgress(); return; }
-  const d = audio.duration || 0; if (d) audio.currentTime = seek.value / 1000 * d;
-});
+/* Thanh kéo tự vẽ bằng thẻ div (thanh thời lượng, âm lượng). Không dùng <input type=range> vì Safari trên iPhone
+   không vẽ phần đã chạy của thanh. Chạm / bấm vào bất kỳ đâu trên thanh để tua, kéo để tua liên tục; có phím mũi tên. */
+function makeSlider(el, { input = () => {}, commit = () => {}, step = 0.05, label = f => Math.round(f * 100) + '%' } = {}) {
+  el.innerHTML = '<div class="fill"></div><div class="knob"></div>';
+  el.setAttribute('role', 'slider'); el.tabIndex = 0;
+  el.setAttribute('aria-valuemin', '0'); el.setAttribute('aria-valuemax', '100');
+  let drag = false, val = 0;
+  const show = f => { val = f; el.style.setProperty('--p', f * 100 + '%'); el.setAttribute('aria-valuenow', Math.round(f * 100)); el.setAttribute('aria-valuetext', label(f)); };
+  const at = e => { const r = el.getBoundingClientRect(); return r.width ? Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) : 0; };
+  el.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    drag = true; el.classList.add('drag'); try { el.setPointerCapture(e.pointerId); } catch (er) {}
+    const f = at(e); show(f); input(f); e.preventDefault(); e.stopPropagation();
+  });
+  el.addEventListener('pointermove', e => { if (!drag) return; const f = at(e); show(f); input(f); });
+  const end = e => { if (!drag) return; drag = false; el.classList.remove('drag'); const f = e.type === 'pointercancel' ? val : at(e); show(f); commit(f); };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  el.addEventListener('click', e => e.stopPropagation());
+  el.addEventListener('keydown', e => {
+    const d = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, Home: -1, End: 1 }[e.key];
+    if (d == null) return;
+    e.preventDefault(); e.stopPropagation();
+    const f = Math.min(1, Math.max(0, val + d)); show(f); input(f); commit(f);
+  });
+  show(0);
+  return { set(f) { if (!drag) show(f); }, get dragging() { return drag; }, el };
+}
+const durNow = () => audio.duration || (cur() || {}).duration || 0;
+function seekTo(f) {
+  if (S.needsLoad) { S.pendingPos = f * ((cur() || {}).duration || 0); updateProgress(); return; }
+  const d = audio.duration || 0; if (d) audio.currentTime = f * d;
+}
+const seekLabel = f => fmt(f * durNow()) + ' / ' + fmt(durNow());
+const seekers = [['#seek', '#tCur'], ['#dSeek', '#dCur']].map(([s, c]) => makeSlider($(s), {
+  step: 0.02, label: seekLabel,
+  input: f => { $(c).textContent = fmt(f * durNow()); },
+  commit: f => seekTo(f),
+}));
+
+/* Âm lượng (máy tính, Android). iPhone/iPad không cho web đổi âm lượng (chỉnh bằng nút cạnh máy) nên ẩn thanh này. */
+const volOK = (() => { try { const a = document.createElement('audio'); a.volume = 0.5; return Math.abs(a.volume - 0.5) < 0.01; } catch (e) { return false; } })();
+document.documentElement.classList.toggle('novol', !volOK);
+const VOL = { v: 1, muted: false };
+try { const st = JSON.parse(localStorage.getItem('gd_vol') || 'null'); if (st) { VOL.v = Math.min(1, Math.max(0, +st.v || 0)); VOL.muted = !!st.muted; } } catch (e) {}
+function applyVol(save) {
+  const v = VOL.muted ? 0 : VOL.v;
+  if (volOK) audio.volume = v * v;                     // tai người nghe theo thang log: kéo nửa thanh ≈ nhỏ đi rõ rệt
+  vols.forEach(s => s.set(v));
+  const icon = ic(v === 0 ? 'volx' : v < 0.5 ? 'vol1' : 'vol');
+  document.querySelectorAll('.mute').forEach(b => { b.innerHTML = icon; b.setAttribute('aria-label', v === 0 ? 'Bật tiếng' : 'Tắt tiếng'); });
+  if (save) try { localStorage.setItem('gd_vol', JSON.stringify(VOL)); } catch (e) {}
+}
+const vols = ['#dVol', '#pVol'].map(s => makeSlider($(s), {
+  input: f => { VOL.v = f; VOL.muted = false; applyVol(false); },
+  commit: f => { VOL.muted = f === 0; VOL.v = VOL.muted ? 0.5 : f; applyVol(true); },   // kéo về 0 = tắt tiếng, bật lại ở mức 50%
+}));
+function toggleMute() { if (!VOL.muted && VOL.v === 0) VOL.v = 0.5; VOL.muted = !VOL.muted; applyVol(true); }
+document.querySelectorAll('.mute').forEach(b => { b.onclick = e => { e.stopPropagation(); toggleMute(); }; });
+applyVol(false);
+
+/* Chọn loa / tai nghe: AirPlay (Safari, iPhone: bảng chọn có cả tai nghe Bluetooth), chọn thiết bị âm thanh (Firefox),
+   Chromecast (Chrome Android). Trình duyệt khác không cho web chọn loa: hướng dẫn chọn trong cài đặt của máy. */
+function pickOutput() {
+  if (typeof audio.webkitShowPlaybackTargetPicker === 'function') { try { audio.webkitShowPlaybackTargetPicker(); return; } catch (e) {} }
+  const md = navigator.mediaDevices;
+  if (md && typeof md.selectAudioOutput === 'function' && typeof audio.setSinkId === 'function') {
+    md.selectAudioOutput().then(d => audio.setSinkId(d.deviceId).then(() => toast('Đang phát qua ' + (d.label || 'thiết bị đã chọn'))))
+      .catch(e => { if (e && e.name !== 'NotAllowedError' && e.name !== 'AbortError') outputHelp(); });
+    return;
+  }
+  if (/Android/i.test(navigator.userAgent) && audio.remote && typeof audio.remote.prompt === 'function') {
+    audio.remote.prompt().catch(e => { if (!e || e.name !== 'AbortError') outputHelp(); });
+    return;
+  }
+  outputHelp();
+}
+function outputHelp() {
+  const mac = /Mac/.test(navigator.platform || navigator.userAgent), android = /Android/i.test(navigator.userAgent);
+  const how = android ? 'Vuốt thanh thông báo xuống → chạm vào khung đang phát nhạc → chọn loa hoặc tai nghe Bluetooth.'
+    : mac ? 'Bấm biểu tượng Âm thanh (hoặc Trung tâm điều khiển) trên thanh menu → chọn loa, tai nghe Bluetooth hoặc AirPlay.'
+    : 'Bấm biểu tượng loa ở góc phải thanh tác vụ Windows → bấm mũi tên cạnh thanh âm lượng → chọn loa hoặc tai nghe Bluetooth.';
+  sheet([], `<div class="title">Chọn loa / tai nghe</div><p>Trình duyệt này không cho trang web tự chọn thiết bị phát. ${esc(how)}</p>
+    <p>Mở app bằng <b>Safari</b> (iPhone, iPad, Mac) để chọn AirPlay và tai nghe Bluetooth ngay trong app.</p>`);
+}
+document.querySelectorAll('.cast').forEach(b => { b.onclick = e => { e.stopPropagation(); pickOutput(); }; });
+if (window.WebKitPlaybackTargetAvailabilityEvent) {
+  audio.addEventListener('webkitplaybacktargetavailabilitychanged', e => {
+    document.querySelectorAll('.cast').forEach(b => b.classList.toggle('avail', e.availability === 'available'));
+  });
+}
 
 function updateProgress() {
   const t = cur();
@@ -1130,8 +1219,8 @@ function updateProgress() {
   const c = real ? audio.currentTime : S.pendingPos;
   const p = d ? Math.min(1, c / d) : 0;
   $('#miniProg').style.width = p * 100 + '%';
-  if (!seeking) { seek.value = Math.round(p * 1000); seek.style.setProperty('--p', p * 100 + '%'); $('#tCur').textContent = fmt(c); }
-  $('#tDur').textContent = fmt(d);
+  seekers.forEach((sk, k) => { if (!sk.dragging) { sk.set(p); $(k ? '#dCur' : '#tCur').textContent = fmt(c); } });
+  $('#tDur').textContent = $('#dDur').textContent = fmt(d);
   if (real && 'mediaSession' in navigator && navigator.mediaSession.setPositionState && d && isFinite(audio.duration)) {
     try { navigator.mediaSession.setPositionState({ duration: audio.duration, position: Math.min(audio.currentTime, audio.duration), playbackRate: 1 }); } catch (e) {}
   }
@@ -1150,9 +1239,10 @@ function updatePlayerUI() {
   $('#plTitle').textContent = t.title; $('#plArtist').textContent = t.artist;
   $('#plFrom').textContent = playingAuto() ? 'Tự động phát · bài tương tự' : S.from || t.album || 'Thư viện';
   $('#plLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#plLike').classList.toggle('on', !!t.liked);
-  $('#bPlay').innerHTML = ic(playing ? 'pause' : 'play');
-  $('#bShuf').classList.toggle('on', S.shuffle);
-  $('#bRep').innerHTML = ic(S.repeat === 'one' ? 'repeat1' : 'repeat'); $('#bRep').classList.toggle('on', S.repeat !== 'off');
+  $('#bPlay').innerHTML = $('#dPlay').innerHTML = ic(playing ? 'pause' : 'play');
+  ['#bPlay', '#dPlay', '#miniPlay'].forEach(b => $(b).setAttribute('aria-label', playing ? 'Tạm dừng' : 'Phát'));
+  ['#bShuf', '#dShuf'].forEach(b => $(b).classList.toggle('on', S.shuffle));
+  ['#bRep', '#dRep'].forEach(b => { $(b).innerHTML = ic(S.repeat === 'one' ? 'repeat1' : 'repeat'); $(b).classList.toggle('on', S.repeat !== 'off'); });
   tintPlayer(t);
   updateProgress();
   document.querySelectorAll('.row[data-id]').forEach(r => { const el = r.querySelector('.t'); if (el) el.classList.toggle('on', r.dataset.id === t.id); });
@@ -1169,8 +1259,17 @@ function closePlayer() { player.classList.remove('open'); player.setAttribute('a
 $('#mini').addEventListener('click', e => {
   if (e.target.closest('#miniPlay')) return togglePlay();
   if (e.target.closest('#miniLike')) return toggleLike(cur().id);
+  // Máy tính: thanh phát có đủ nút, chỉ mở trình phát to khi bấm ảnh bìa / tên bài / nút phóng to.
+  if (isDesk() && !e.target.closest('#miniArt, .mini-l .meta, #dFull')) return;
   openPlayer();
 });
+$('#dPlay').onclick = togglePlay;
+$('#dNext').onclick = () => next(false);
+$('#dPrev').onclick = () => prev();
+$('#dShuf').onclick = () => setShuffle(!S.shuffle);
+$('#dRep').onclick = () => cycleRepeat();
+$('#dQueue').onclick = () => showQueue();
+$('#dLyr').onclick = () => { if (!player.classList.contains('open')) { openPlayer(); if (!Lyrics.open) toggleLyrics(true); } else toggleLyrics(); };
 $('#plClose').onclick = closePlayer;
 $('#plMore').onclick = () => cur() && trackMenu(cur().id);
 $('#plLike').onclick = () => cur() && toggleLike(cur().id);
@@ -1977,11 +2076,48 @@ function setTab(tab) {
   S.sel = null;
   if (S.tab === tab && !S.stack.length) { $('#view').scrollTop = 0; return; }
   S.tab = tab; S.stack = [];
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  render(); $('#view').scrollTop = 0;
-  if (tab === 'search') setTimeout(() => { const i = $('#q'); if (i && !S.q) i.focus(); }, 60);
+  markTabs(); render(); $('#view').scrollTop = 0;
+  if (tab === 'search') setTimeout(() => { const i = isDesk() ? $('#tq') : $('#q'); if (i && (!S.q || isDesk())) i.focus(); }, 60);
 }
+const markTabs = () => document.querySelectorAll('#tabs button, .snav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
+/* Máy tính / tablet: sidebar (tab + playlist của bạn) và thanh trên (quay lại, tìm kiếm, hồ sơ) */
+const isDesk = () => matchMedia('(min-width: 768px)').matches;
+['#side', '#topbar'].forEach(sel => $(sel).addEventListener('click', e => {
+  const t = e.target.closest('[data-tab]'); if (t) { setTab(t.dataset.tab); return; }
+  const a = e.target.closest('[data-act]'); if (a) { doAct(a.dataset.act); return; }
+  const g = e.target.closest('[data-go]');
+  if (g) { const s = g.dataset.go, k = s.indexOf(':'); S.stack = []; go(k < 0 ? { v: s } : { v: s.slice(0, k), a: s.slice(k + 1) }); }
+}));
+$('#tBack').onclick = () => { if (S.stack.length) back(); };
+const tq = $('#tq');
+tq.addEventListener('input', () => {
+  S.q = tq.value;
+  if (S.tab !== 'search' || S.stack.length) { S.sel = null; S.tab = 'search'; S.stack = []; markTabs(); render(); $('#view').scrollTop = 0; }
+  else { S.lists = []; const r = $('#sres'); if (r) { r.innerHTML = searchResults(); hydrateArt(r); } }
+});
+tq.addEventListener('keydown', e => { if (e.key === 'Escape') tq.blur(); });
+function renderSide() {
+  if (!isDesk()) return;
+  const r = route(), here = r.v + (r.a != null ? ':' + r.a : '');
+  const item = (go, cover, t, sub) => `<button class="srow${here === go ? ' on' : ''}" data-go="${esc(go)}">${cover}<div class="meta"><div class="t">${esc(t)}</div><div class="s">${esc(sub)}</div></div></button>`;
+  const h = item('liked', `<div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, 'Bài hát đã thích', `Playlist · ${liked().length} bài`)
+    + S.playlists.slice().reverse().map(p => item('playlist:' + p.id, playlistCover(p, 'sm'), p.name, `Playlist · ${plTracks(p).length} bài`)).join('')
+    + artistPlaylists().map(a => item('artist:' + a.name, artistCover(a, 'sm'), a.name, `Nghệ sĩ · ${a.ids.length} bài`)).join('');
+  const box = $('#sideList');
+  if (box._h !== h) { box._h = h; box.innerHTML = h; hydrateArt(box); }
+  const av = avatarHTML('sm'), tav = $('#tAv');
+  if (tav._h !== av) { tav._h = av; tav.innerHTML = av; hydrateArt(tav); }
+  $('#tBack').disabled = !S.stack.length;
+  if (document.activeElement !== tq && tq.value !== S.q) tq.value = S.q;
+}
+let wasDesk = isDesk();
+addEventListener('resize', () => { if (isDesk() !== wasDesk) { wasDesk = isDesk(); render(); } });
+document.addEventListener('keydown', e => {
+  const tg = e.target, typing = tg.closest && tg.closest('input, textarea, [contenteditable], [role="slider"]');
+  if ((e.key === '/' || (e.key === 'k' && (e.ctrlKey || e.metaKey))) && isDesk() && !typing) { e.preventDefault(); tq.focus(); tq.select(); return; }
+  if (e.key === ' ' && !typing && !tg.closest('button') && !$('#overlay:not(.hidden)') && cur()) { e.preventDefault(); togglePlay(); }
+});
 
 /* ---------------- dựng giao diện ---------------- */
 function listRef(ids, from) { S.lists.push({ ids, from }); return S.lists.length - 1; }
@@ -2018,16 +2154,34 @@ function installBanner() {
 }
 
 function vHome() {
-  const h = new Date().getHours();
-  const greet = h < 11 ? 'Chào buổi sáng' : h < 13 ? 'Chào buổi trưa' : h < 18 ? 'Chào buổi chiều' : 'Chào buổi tối';
-  let html = `<div class="top"><div class="hello"><button class="avbtn" data-act="profile" aria-label="Hồ sơ của bạn">${avatarHTML('sm')}</button><h1>${greet}</h1></div>
-    <div class="acts"><button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>` + installBanner();
+  const list = greetNow(), lang = list[TW.st.i % list.length][0];
+  let html = `<div class="top"><div class="hello"><button class="avbtn mob" data-act="profile" aria-label="Hồ sơ của bạn">${avatarHTML('sm')}</button>
+    <h1 id="greet" class="tw" lang="${lang}" aria-label="${esc(list[0][1])}">${esc(TW.text)}</h1></div>
+    <div class="acts mob"><button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>` + installBanner();
   if (!S.tracks.length) return html + emptyHTML();
-  // Màn hình rộng (máy tính): thêm thanh tìm kiếm ngay trên Trang chủ.
-  html += `<div class="sbox wide-only">${ic('search')}<input id="hq" type="search" placeholder="Tìm bài hát, nghệ sĩ, album" value="${esc(S.hq)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>`;
-  return html + `<div id="hres">${isWide() && S.hq.trim() ? searchResults(S.hq) : homeSections()}</div>`;
+  return html + homeSections();
 }
-const isWide = () => matchMedia('(min-width: 700px)').matches;
+/* Lời chào tự gõ: gõ hết câu, đứng một lúc, xóa rồi gõ lại bằng thứ tiếng khác (Việt, Anh, Nhật, Trung, Hàn, Pháp, Đức,
+   Tây Ban Nha). Chỉ chạy khi đang ở Trang chủ và app đang hiện; tắt khi máy bật "giảm chuyển động". */
+const TW = { st: null, text: '', part: '', timer: 0 };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function greetNow() {
+  const h = new Date().getHours(), list = greetings(h), part = dayPart(h);
+  if (TW.part !== part || reduceMotion.matches) { TW.part = part; TW.st = { i: 0, n: Array.from(list[0][1]).length, del: false }; TW.text = list[0][1]; }
+  return list;
+}
+function typewriter() {
+  if (TW.timer || reduceMotion.matches) return;
+  const tick = () => {
+    TW.timer = 0;
+    const el = $('#greet'); if (!el) return;                 // rời Trang chủ: dừng, quay lại thì chạy tiếp
+    if (document.hidden) { TW.timer = setTimeout(tick, 1000); return; }
+    const list = greetNow(), r = typeStep(list, TW.st);
+    TW.st = r.st; TW.text = r.text; el.textContent = r.text; el.lang = list[r.st.i % list.length][0];
+    TW.timer = setTimeout(tick, r.wait);
+  };
+  TW.timer = setTimeout(tick, 2600);
+}
 function homeSections() {
   let html = '';
   const tiles = [`<button class="tile" data-act="shuffleAll"><div class="cover" style="${grad('all')}">${ic('shuffle')}</div><span>Phát ngẫu nhiên tất cả</span></button>`,
@@ -2282,7 +2436,6 @@ function render() {
   if (S.tab === 'search' && !S.stack.length && $('#q') && document.activeElement === $('#q')) {
     $('#sres').innerHTML = searchResults(); hydrateArt($('#sres')); return; // giữ bàn phím khi đang gõ
   }
-  if (S.tab === 'home' && !S.stack.length && $('#hq') && document.activeElement === $('#hq')) { updateHomeResults(); return; }
   view.innerHTML = S.stack.length ? vDetail(r) : vMain();
   hydrateArt(view); tintHeader();
   view.classList.toggle('selmode', !!S.sel); updateSelBar();
@@ -2290,13 +2443,9 @@ function render() {
   if (sl) { const p = S.playlists.find(x => x.id === r.a); sortable(sl, '.row', (f, t) => reorderPlaylist(p, f, t)); }
   const q = $('#q');
   if (q) q.addEventListener('input', () => { S.q = q.value; S.lists = []; $('#sres').innerHTML = searchResults(); hydrateArt($('#sres')); });
-  const hq = $('#hq');
-  if (hq) hq.addEventListener('input', () => { S.hq = hq.value; updateHomeResults(); });
-}
-function updateHomeResults() {
-  S.lists = [];
-  $('#hres').innerHTML = S.hq.trim() ? searchResults(S.hq) : homeSections();
-  hydrateArt($('#hres'));
+  if (q) q.addEventListener('input', () => { tq.value = S.q; });
+  renderSide();
+  if ($('#greet')) typewriter();
 }
 
 /* ---------------- xử lý chạm trong nội dung ---------------- */
@@ -2478,7 +2627,81 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.sel) exi
 /* ---------------- icon tĩnh trong HTML ---------------- */
 document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.dataset.ic); });
 
+/* ---------------- hiệu ứng nền ----------------
+   Máy có chuột + màn hình rộng: lưới chấm mờ, rê chuột tới đâu các chấm gần đó sáng xanh và bị hút về phía con trỏ
+   (canvas, chỉ vẽ lại khi chuột di chuyển hoặc chấm còn đang trôi về chỗ cũ). Điện thoại / tablet: vài đốm lấp lánh
+   nhẹ bằng CSS (chạy trên GPU, gần như không tốn pin). Tắt chuyển động khi máy bật "giảm chuyển động". */
+(function backgroundFx() {
+  const box = $('#fx'), cv = box.querySelector('canvas'), ctx = cv.getContext && cv.getContext('2d');
+  const fine = matchMedia('(hover: hover) and (pointer: fine)');
+  const GAP = 26, R = 150;
+  let mode = '', dots = [], W = 0, H = 0, dpr = 1, raf = 0, mx = -1e4, my = -1e4;
+  function sparkles() {
+    const n = Math.min(36, Math.round(innerWidth * innerHeight / 15000));
+    for (let k = 0; k < n; k++) {
+      const i = document.createElement('i'), st = i.style, z = (1.2 + Math.random() * 1.8).toFixed(1) + 'px';
+      st.left = (Math.random() * 100).toFixed(2) + '%'; st.top = (Math.random() * 100).toFixed(2) + '%'; st.width = st.height = z;
+      st.setProperty('--d', (4 + Math.random() * 7).toFixed(1) + 's');
+      st.setProperty('--dl', (-Math.random() * 11).toFixed(1) + 's');
+      st.setProperty('--o', (0.25 + Math.random() * 0.5).toFixed(2));
+      box.append(i);
+    }
+  }
+  function grid() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    dots = [];
+    for (let y = GAP / 2; y < H; y += GAP) for (let x = GAP / 2; x < W; x += GAP) dots.push({ x, y, ox: 0, oy: 0, g: 0 });
+    draw();
+  }
+  function draw() {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,.14)';
+    const hot = []; let moving = false;
+    for (const d of dots) {
+      const dx = mx - d.x, dy = my - d.y, far = Math.abs(dx) > R || Math.abs(dy) > R;
+      let tx = 0, ty = 0, tg = 0;
+      if (!far) { const dist = Math.hypot(dx, dy); if (dist < R) { const t = 1 - dist / R, k = t * t; tx = dx * k * 0.4; ty = dy * k * 0.4; tg = k; } }
+      if (far && !d.g && !d.ox && !d.oy) { ctx.fillRect(d.x - 0.8, d.y - 0.8, 1.6, 1.6); continue; }
+      d.ox += (tx - d.ox) * 0.16; d.oy += (ty - d.oy) * 0.16; d.g += (tg - d.g) * 0.16;
+      if (Math.abs(tx - d.ox) + Math.abs(ty - d.oy) < 0.05 && Math.abs(tg - d.g) < 0.004) { d.ox = tx; d.oy = ty; d.g = tg; } else moving = true;
+      if (d.g > 0.015) hot.push(d); else ctx.fillRect(d.x + d.ox - 0.8, d.y + d.oy - 0.8, 1.6, 1.6);
+    }
+    for (const d of hot) {
+      const x = d.x + d.ox, y = d.y + d.oy;
+      ctx.fillStyle = `rgba(70,150,255,${(d.g * 0.38).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(x, y, 2.5 + d.g * 7, 0, 7); ctx.fill();
+      ctx.fillStyle = `rgba(${Math.round(200 - d.g * 90)},${Math.round(215 - d.g * 20)},255,${(0.3 + d.g * 0.7).toFixed(3)})`;
+      ctx.beginPath(); ctx.arc(x, y, 1 + d.g * 2, 0, 7); ctx.fill();
+    }
+    return moving;
+  }
+  const loop = () => { raf = 0; if (draw()) raf = requestAnimationFrame(loop); };
+  const kick = () => { if (!raf && mode === 'dots') raf = requestAnimationFrame(loop); };
+  function setup() {
+    const want = fine.matches && isDesk() && ctx ? 'dots' : 'sparkle';
+    if (want === mode) { if (mode === 'dots') grid(); return; }
+    mode = want;
+    box.querySelectorAll('i').forEach(n => n.remove());
+    cv.style.display = mode === 'dots' ? 'block' : 'none';
+    if (mode === 'dots') grid(); else sparkles();
+  }
+  addEventListener('pointermove', e => {
+    if (mode !== 'dots' || e.pointerType !== 'mouse' || reduceMotion.matches) return;
+    if (player.classList.contains('open')) { if (mx > -1e4) { mx = my = -1e4; kick(); } return; }
+    mx = e.clientX; my = e.clientY; kick();
+  }, { passive: true });
+  document.documentElement.addEventListener('mouseleave', () => { mx = my = -1e4; kick(); });
+  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(setup, 150); });
+  fine.addEventListener && fine.addEventListener('change', setup);
+  setup();
+})();
+
 /* ---------------- khởi động ---------------- */
+function hideSplash() {
+  const sp = $('#splash'); if (!sp) return;
+  sp.classList.add('out'); setTimeout(() => sp.remove(), 450);
+}
 // Không cho trang của tên miền khác nhúng app (lừa bấm "Xóa vĩnh viễn", "Đăng xuất"…). GitHub Pages không đặt
 // được header chống nhúng (frame-ancestors), nên kiểm tra bằng mã: trang chứa app phải cùng tên miền.
 function framedByOtherSite() {
@@ -2500,12 +2723,12 @@ function framedByOtherSite() {
     S.have = new Set(await dbKeys('blobs'));
     loadArtistImgs(); loadArCu(); loadMe();
   } catch (e) {
-    console.error(e);
+    console.error(e); hideSplash();
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
     return;
   }
   restoreState();
-  render(); updatePlayerUI(); updateTimerTxt();
+  render(); updatePlayerUI(); updateTimerTxt(); hideSplash();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
   // Kết nối Supabase sau khi giao diện đã hiện, để mở app nhanh kể cả khi mạng chậm.
   if (await Cloud.init()) { render(); syncCloud({ quiet: true }); }

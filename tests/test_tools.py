@@ -10,7 +10,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from PIL import Image                                          # noqa: E402
 from mutagen.id3 import ID3, TIT2, TPE1, TALB                  # noqa: E402
 from mutagen.mp4 import MP4, MP4Cover                          # noqa: E402
-import cau_hinh, gan_anh_bia, kiem_tra_supabase, phan_tich, tai_len, tra_cuu  # noqa: E402
+import cau_hinh, gan_anh_bia, kiem_tra_supabase, phan_tich, tai_len, tao_anh_tram, tra_cuu  # noqa: E402
 from fake_supabase import FakeSupabase, KEY                    # noqa: E402
 
 FRAME = b'\xff\xfb\x90\x00' + bytes(413)                       # khung MP3 128 kbps, 44.1 kHz
@@ -1095,6 +1095,28 @@ class BaoMatTest(TempDir):
         except ImportError:
             self.skipTest('chưa cài pglast')
         pglast.parse_sql(sql)
+
+
+class AnhTramTest(unittest.TestCase):
+    def test_moi_tam_trang_co_anh_va_dung_mau(self):
+        import re
+        lib = (ROOT / 'lib.js').read_text(encoding='utf-8')
+        moods = dict(re.findall(r"\{ id: '(\w+)'.*?c: \['(#[0-9a-f]{6})'", lib))
+        self.assertGreaterEqual(len(moods), 7)
+        for m, c0 in moods.items():
+            self.assertIn(m, tao_anh_tram.THEMES, 'thiếu chủ đề cho tâm trạng ' + m)
+            self.assertEqual(tao_anh_tram.THEMES[m][0], c0, 'màu lệch với lib.js: ' + m)
+            self.assertTrue((ROOT / 'icons' / 'st' / (m + '.jpg')).is_file(), 'chưa vẽ ảnh ' + m)
+
+    def test_ve_anh_dung_co_va_co_dinh(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = tao_anh_tram.make('focus', d)
+            first = Path(a).read_bytes()
+            with Image.open(a) as im:
+                self.assertEqual(im.size, (tao_anh_tram.SIZE, tao_anh_tram.SIZE))
+                self.assertEqual(im.format, 'JPEG')
+            tao_anh_tram.make('focus', d)
+            self.assertEqual(Path(a).read_bytes(), first, 'chạy lại phải ra đúng ảnh cũ')
 
 
 if __name__ == '__main__':

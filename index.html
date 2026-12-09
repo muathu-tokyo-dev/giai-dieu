@@ -20,17 +20,57 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<!-- Màn hình chờ lúc mở app: nền đen + logo, app tự ẩn khi đã sẵn sàng (style.css có hẹn giờ ẩn dự phòng). -->
+<div id="splash" aria-hidden="true" style="position:fixed;inset:0;z-index:999;background:#000;display:flex;align-items:center;justify-content:center"><img src="icons/icon-512.png" alt="" style="width:112px;height:112px"></div>
 <div id="app">
+  <div id="fx" aria-hidden="true"><canvas></canvas></div>
   <div id="ptr"></div>
+  <aside id="side" aria-label="Điều hướng">
+    <div class="brand"><img src="icons/logo.svg" alt=""><b>Giai Điệu</b></div>
+    <nav class="snav">
+      <button data-tab="home" class="on"><span data-ic="home"></span>Trang chủ</button>
+      <button data-tab="search"><span data-ic="search"></span>Tìm kiếm</button>
+      <button data-tab="library"><span data-ic="library"></span>Thư viện</button>
+    </nav>
+    <div class="shead"><b>Playlist của bạn</b><button class="icbtn" data-act="newPlaylist" aria-label="Tạo playlist" data-ic="plus"></button></div>
+    <div id="sideList"></div>
+  </aside>
+  <header id="topbar">
+    <div class="tl"><button id="tBack" class="icbtn rnd" aria-label="Quay lại" data-ic="back"></button>
+      <button class="icbtn rnd" data-tab="home" aria-label="Trang chủ" data-ic="home"></button></div>
+    <label class="tsearch"><span data-ic="search"></span><input id="tq" type="search" placeholder="Bạn muốn nghe gì?" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Tìm kiếm"><kbd>/</kbd></label>
+    <div class="tr"><button class="icbtn rnd" data-act="import" aria-label="Thêm nhạc" data-ic="plus"></button>
+      <button id="tAv" class="avbtn" data-act="profile" aria-label="Hồ sơ của bạn"></button></div>
+  </header>
   <main id="view"></main>
 
   <div id="mini" class="hidden">
     <div class="mini-bar"><div id="miniProg"></div></div>
     <div class="mini-in">
-      <div id="miniArt" class="cover sm"></div>
-      <div class="meta"><div id="miniTitle" class="t"></div><div id="miniArtist" class="s"></div></div>
-      <button id="miniLike" class="icbtn" aria-label="Thích"></button>
+      <div class="mini-l">
+        <div id="miniArt" class="cover sm"></div>
+        <div class="meta"><div id="miniTitle" class="t"></div><div id="miniArtist" class="s"></div></div>
+        <button id="miniLike" class="icbtn" aria-label="Thích"></button>
+      </div>
       <button id="miniPlay" class="icbtn big" aria-label="Phát"></button>
+      <!-- máy tính / tablet: thanh phát đầy đủ ở đáy màn hình -->
+      <div class="mini-c desk">
+        <div class="mc-btns">
+          <button id="dShuf" class="icbtn sm" aria-label="Ngẫu nhiên" data-ic="shuffle"></button>
+          <button id="dPrev" class="icbtn" aria-label="Bài trước" data-ic="prev"></button>
+          <button id="dPlay" class="playsm" aria-label="Phát"></button>
+          <button id="dNext" class="icbtn" aria-label="Bài tiếp" data-ic="next"></button>
+          <button id="dRep" class="icbtn sm" aria-label="Lặp lại"></button>
+        </div>
+        <div class="mc-prog"><span id="dCur">0:00</span><div id="dSeek" class="slider sm" aria-label="Tua"></div><span id="dDur">0:00</span></div>
+      </div>
+      <div class="mini-r desk">
+        <button id="dLyr" class="icbtn sm" aria-label="Lời bài hát" data-ic="lyrics"></button>
+        <button id="dQueue" class="icbtn sm" aria-label="Danh sách chờ" data-ic="queue"></button>
+        <button id="dCast" class="icbtn sm cast" aria-label="Chọn loa / tai nghe" data-ic="cast"></button>
+        <div class="vol"><button id="dMute" class="icbtn sm mute" aria-label="Tắt tiếng"></button><div id="dVol" class="slider sm volsl" aria-label="Âm lượng"></div></div>
+        <button id="dFull" class="icbtn sm" aria-label="Mở trình phát" data-ic="expand"></button>
+      </div>
     </div>
   </div>
 
@@ -58,7 +98,7 @@
     <div class="meta"><div id="plTitle" class="t"></div><div id="plArtist" class="s"></div></div>
     <button id="plLike" class="icbtn" aria-label="Thích"></button>
   </div>
-  <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label="Tua">
+  <div id="seek" class="slider" aria-label="Tua"></div>
   <div class="times"><span id="tCur">0:00</span><span id="tDur">0:00</span></div>
   <div class="ctrls">
     <button id="bShuf" class="icbtn" aria-label="Ngẫu nhiên" data-ic="shuffle"></button>
@@ -71,6 +111,8 @@
     <button id="bTimer" class="icbtn" aria-label="Hẹn giờ tắt" data-ic="moon"></button>
     <span id="timerTxt"></span>
     <div class="r">
+      <div class="vol"><button id="pMute" class="icbtn mute" aria-label="Tắt tiếng"></button><div id="pVol" class="slider sm volsl" aria-label="Âm lượng"></div></div>
+      <button id="bCast" class="icbtn cast" aria-label="Chọn loa / tai nghe" data-ic="cast"></button>
       <button id="bLyr" class="icbtn" aria-label="Lời bài hát" data-ic="lyrics"></button>
       <button id="bQueue" class="icbtn" aria-label="Danh sách chờ" data-ic="queue"></button>
     </div>
@@ -81,7 +123,7 @@
 <div id="toast"></div>
 <input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.aif,.aiff" hidden>
 <input id="imgFile" type="file" accept="image/*" hidden>
-<audio id="audio" playsinline preload="auto"></audio>
+<audio id="audio" playsinline preload="auto" x-webkit-airplay="allow"></audio>
 <script src="lib.js"></script>
 <script src="cloud.js"></script>
 <script src="app.js"></script>

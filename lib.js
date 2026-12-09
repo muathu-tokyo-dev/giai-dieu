@@ -431,3 +431,31 @@ function clusterTracks(points, k, rng) {
   asg.forEach((j, i) => groups[j].push(points[i][0]));
   return groups.filter(g => g.length).sort((a, b) => b.length - a.length);
 }
+
+/* ---------------- lời chào trên Trang chủ: chữ tự gõ, xóa rồi gõ lại bằng nhiều thứ tiếng ----------------
+   Buổi: sáng (< 11 giờ), trưa (< 13), chiều (< 18), tối. Tiếng Việt luôn đứng đầu. */
+const GREETINGS = {
+  morning: [['vi', 'Chào buổi sáng'], ['en', 'Good morning'], ['ja', 'おはようございます'], ['zh', '早上好'], ['ko', '좋은 아침이에요'],
+    ['fr', 'Bonjour'], ['de', 'Guten Morgen'], ['es', 'Buenos días']],
+  noon: [['vi', 'Chào buổi trưa'], ['en', 'Good afternoon'], ['ja', 'こんにちは'], ['zh', '中午好'], ['ko', '좋은 점심이에요'],
+    ['fr', 'Bon appétit'], ['de', 'Mahlzeit'], ['es', 'Buenas tardes']],
+  afternoon: [['vi', 'Chào buổi chiều'], ['en', 'Good afternoon'], ['ja', 'こんにちは'], ['zh', '下午好'], ['ko', '좋은 오후예요'],
+    ['fr', 'Bon après-midi'], ['de', 'Guten Tag'], ['es', 'Buenas tardes']],
+  evening: [['vi', 'Chào buổi tối'], ['en', 'Good evening'], ['ja', 'こんばんは'], ['zh', '晚上好'], ['ko', '좋은 저녁이에요'],
+    ['fr', 'Bonsoir'], ['de', 'Guten Abend'], ['es', 'Buenas noches']],
+};
+const dayPart = h => h < 11 ? 'morning' : h < 13 ? 'noon' : h < 18 ? 'afternoon' : 'evening';
+const greetings = h => GREETINGS[dayPart(h)];
+/* Bước tiếp theo của hiệu ứng gõ chữ. st = { i: thứ tự câu, n: số ký tự đang hiện, del: đang xóa }.
+   Trả về { st, text, wait (ms tới bước sau) }. Đếm theo ký tự thật (Array.from) để không cắt đôi chữ Nhật/Hàn/emoji. */
+function typeStep(list, st) {
+  const full = Array.from(list[st.i % list.length][1]);
+  let { i, n, del } = st, wait;
+  if (!del) {
+    if (n < full.length) { n++; wait = n === full.length ? 2800 : (full[n - 1].charCodeAt(0) > 0x2e80 ? 150 : 75) + (n % 3 ? 0 : 20); }
+    else { del = true; n--; wait = 38; }
+  } else if (n > 0) { n--; wait = n ? 38 : 420; }
+  else { del = false; i = (i + 1) % list.length; n = 1; wait = 90; }
+  const cur = Array.from(list[i % list.length][1]);
+  return { st: { i, n, del }, text: cur.slice(0, n).join(''), wait };
+}

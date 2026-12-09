@@ -226,3 +226,16 @@ test('featSim / centroid / clusterTracks / seededRng / moodForHour', () => {
   eq(moodForHour(7).id, 'motivation'); eq(moodForHour(15).id, 'focus'); eq(moodForHour(20).id, 'chill'); eq(moodForHour(2).id, 'night');
   eq(dayKey(new Date(2026, 11, 8, 23, 59)), '2026-12-8');
 });
+
+test('greetings / typeStep: gõ hết câu, giữ, xóa rồi sang thứ tiếng khác; không cắt đôi chữ', () => {
+  eq(greetings(7)[0][1], 'Chào buổi sáng'); eq(greetings(12)[0][1], 'Chào buổi trưa');
+  eq(greetings(15)[0][1], 'Chào buổi chiều'); eq(greetings(22)[0][1], 'Chào buổi tối');
+  for (const h of [7, 12, 15, 22]) { const langs = greetings(h).map(x => x[0]); ok(['vi', 'en', 'ja', 'zh', 'de', 'fr'].every(l => langs.includes(l)), 'thiếu thứ tiếng: ' + langs); }
+  const list = [['vi', 'Ab'], ['ja', 'おは']];
+  let st = { i: 0, n: 2, del: false }; const seen = [];
+  for (let k = 0; k < 12; k++) { const r = typeStep(list, st); st = r.st; seen.push(r.text); ok(r.wait > 0); }
+  eq(seen.slice(0, 7).join('|'), 'A||お|おは|お||A', 'trình tự gõ / xóa');
+  const hold = typeStep(list, { i: 1, n: 1, del: false });
+  eq(hold.text, 'おは'); ok(hold.wait >= 2000, 'gõ xong phải dừng lại cho đọc');
+  eq(typeStep([['x', '😀b']], { i: 0, n: 0, del: false }).text, '😀', 'đếm theo ký tự thật');
+});
