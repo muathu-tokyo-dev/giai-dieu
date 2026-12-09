@@ -29,6 +29,7 @@ Web app (PWA) cho iPhone, Android, máy tính · nhạc đồng bộ qua kho ri�
 | | |
 |---|---|
 | 🎧 **Nghe mọi nơi** | Thêm nhạc trên máy tính, iPhone tự có. Nghe offline, điều khiển từ màn hình khóa |
+| 👋 **Dùng như khách** | Ai cũng mở link là dùng được với nhạc của chính họ, không cần tài khoản |
 | 🌈 **Playlist tự động** | Chill · Động lực · Chạy bộ · Chơi game · Tập trung · Tiệc tùng · Đêm khuya, Mix hằng ngày, Gợi ý hôm nay, Radio |
 | 🎤 **Lời bài hát** | Chạy theo nhạc, chạm một dòng để tua tới đó |
 | 💜 **Đồng bộ** | Playlist, bài đã thích, ảnh bìa, hồ sơ giữa điện thoại và máy tính |
@@ -60,6 +61,24 @@ music\ ──▶ them_nhac.bat ──▶ Supabase (riêng tư) ──▶ app
 
 > [!NOTE]
 > `music\` nằm trong `.gitignore`. Nhạc **không bao giờ** lên GitHub.
+
+## 👋 Dùng như khách
+
+Gửi link cho bạn bè là xong, **không cần tài khoản**:
+
+1. Mở link → **＋ Thêm nhạc của bạn** → chọn file MP3 / M4A trên máy
+2. Nghe như bình thường: playlist, bài đã thích, lời bài hát, thống kê đều có
+
+| | Khách | Chủ sở hữu (đăng nhập) |
+|---|---|---|
+| Nhạc lưu ở đâu | Trong trình duyệt của họ | Kho riêng tư trên Supabase |
+| Đồng bộ giữa các máy | ✗ | ✓ |
+| Đụng tới Supabase của bạn | **Không** — không gửi gì, không đọc được gì | ✓ |
+
+> [!WARNING]
+> Nhạc của khách mất khi xóa dữ liệu trình duyệt. Trên iPhone nên **Thêm vào MH chính** để Safari không tự dọn.
+
+Người lạ không tự tạo tài khoản được (đã tắt đăng ký ở bước Supabase bên dưới), nên chỉ bạn đăng nhập được.
 
 ## ☁️ Cài Supabase (một lần)
 
