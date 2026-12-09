@@ -460,12 +460,40 @@ test('[app] thanh Đang phát bên phải: hiện khi chọn bài, thu gọn th�
       fb = w.document.querySelector('#npLyrFull').getBoundingClientRect();
     ok(hb.left - art.left < 40 && hb.top - art.top < 40, 'nút thu gọn phải ở góc trên bên trái');
     ok(art.right - fb.right < 40 && fb.top - art.top < 40, 'nút toàn màn hình phải ở góc trên bên phải');
+    // thanh liền với thanh phát bên dưới
+    near(np.getBoundingClientRect().bottom, w.document.querySelector('#mini').getBoundingClientRect().top, 1, 'thanh phải liền với thanh phát');
+    // bấm thu gọn: nút không giữ focus (trước đây focus làm thanh vẫn hé ra như đang rê chuột)
+    const hide = w.document.querySelector('#npHide');
+    hide.focus(); hide.click(); ok(w.document.activeElement !== hide, 'nút thu gọn còn giữ focus');
+    await until(() => shown() < 60, 2000, 'thu gọn xong vẫn hé ra: ' + shown());
+    np.click(); await until(() => shown() > 250, 2000);
+    // cuộn xuống: thanh chứa 2 nút dính lại ở trên, đậm màu, có tên bài
+    const sc = np.querySelector('.np-scroll');
+    frame.style.height = '600px'; await until(() => sc.scrollHeight > sc.clientHeight + 150, 2000, 'thanh chưa cuộn được');
+    sc.scrollTop = 300; sc.dispatchEvent(new Event('scroll'));
+    await until(() => np.classList.contains('scrolled'), 1000, 'cuộn xuống chưa đổi thanh trên cùng');
+    ok(sc.scrollTop > 100, 'chưa cuộn');
+    const top = np.getBoundingClientRect().top;
+    ok(hide.getBoundingClientRect().top - top < 30, 'nút thu gọn phải đi theo khi cuộn');
+    ok(w.document.querySelector('#npLyrFull').getBoundingClientRect().top - top < 30, 'nút toàn màn hình phải đi theo khi cuộn');
+    await until(() => /^rgba?\(16, 16, 22/.test(getComputedStyle(np.querySelector('.np-top')).backgroundColor), 1500,
+      'thanh trên cùng phải đậm màu khi cuộn: ' + getComputedStyle(np.querySelector('.np-top')).backgroundColor);
+    eq(w.document.querySelector('#npTopT').textContent, t.title);
+    sc.scrollTop = 0; sc.dispatchEvent(new Event('scroll'));
+    await until(() => !np.classList.contains('scrolled'), 1000);
+    frame.style.height = '844px';
+    // nút toàn màn hình: mở trình phát (trang bài hát), không mở lời
+    w.toggleLyrics(true); w.closePlayer();
+    w.document.querySelector('#npLyrFull').click();
+    ok(w.document.querySelector('#player').classList.contains('open'), 'phải mở trình phát');
+    ok(!w.document.querySelector('#player').classList.contains('lyr'), 'không được mở tab lời');
+    w.closePlayer();
     // bài chưa có lời trên máy: chưa gửi gì tới LRCLIB, chỉ hiện nút "Hiện lời bài hát"
     const t2 = S().tracks.find(x => x.id !== t.id);
     await w.eval('dbDel')('lyrics', t2.id).catch(() => {});
     w.startQueue([t2.id], 0, { from: 'test' });
     await until(() => w.document.querySelector('#npLyr [data-lyr="enable"]'), 3000, 'thiếu nút Hiện lời bài hát');
-  } finally { await wait(500); w.eval('audio').pause(); frame.style.width = '390px'; }
+  } finally { await wait(500); w.eval('audio').pause(); frame.style.width = '390px'; frame.style.height = '844px'; }
   await until(() => w.innerWidth < 400);
   eq(getComputedStyle(w.document.querySelector('#np')).display, 'none', 'điện thoại: không có thanh Đang phát');
 });

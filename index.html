@@ -17,7 +17,7 @@
 <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 <!-- Số ?v=… phải khớp VERSION trong sw.js (test kiểm tra). Nhờ đó index.html mới không bao giờ chạy cùng app.js / style.css cũ
      còn trong bộ nhớ đệm (lỗi "đứng ở màn hình chờ" ngay sau khi cập nhật). -->
 <style data-app>
@@ -61,11 +61,14 @@
   <aside id="np" aria-label="Bài đang phát">
     <div class="np-box">
       <div class="np-scroll">
+        <div class="np-top">
+          <button id="npHide" class="np-btn" aria-label="Thu gọn thanh bài đang phát" title="Thu gọn" data-ic="fwd"></button>
+          <div id="npTopT" class="np-tt" aria-hidden="true"></div>
+          <button id="npLyrFull" class="np-btn" aria-label="Mở trình phát toàn màn hình" title="Toàn màn hình" data-ic="expand"></button>
+        </div>
         <div class="np-art">
           <div id="npArt" class="cover xl"></div>
           <div class="np-shade"></div>
-          <button id="npHide" class="np-btn l" aria-label="Thu gọn thanh bài đang phát" title="Thu gọn" data-ic="fwd"></button>
-          <button id="npLyrFull" class="np-btn r" aria-label="Xem lời toàn màn hình" title="Toàn màn hình" data-ic="expand"></button>
           <div class="np-meta"><div class="meta"><div id="npTitle" class="t"></div><div id="npArtist" class="s"></div></div>
             <button id="npLike" class="icbtn" aria-label="Thích"></button></div>
         </div>
@@ -158,8 +161,8 @@
 <input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.aif,.aiff" hidden>
 <input id="imgFile" type="file" accept="image/*" hidden>
 <audio id="audio" playsinline preload="auto" x-webkit-airplay="allow"></audio>
-<script src="lib.js?v=17"></script>
-<script src="cloud.js?v=17"></script>
-<script src="app.js?v=17"></script>
+<script src="lib.js?v=18"></script>
+<script src="cloud.js?v=18"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

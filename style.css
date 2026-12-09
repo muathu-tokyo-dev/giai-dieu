@@ -499,34 +499,42 @@ html.novol .vol{display:none!important}
    rê chuột vào dải thì thanh hé ra một đoạn, hiện mờ nội dung bên trong; bấm để mở hẳn. */
 #np{display:none}
 @media (min-width:1100px){
-  #np{display:block;position:absolute;z-index:8;top:68px;right:8px;bottom:calc(var(--barh) + 8px);width:clamp(310px,22vw,380px);
+  #np{display:block;position:absolute;z-index:8;top:68px;right:8px;bottom:var(--barh);width:clamp(310px,22vw,380px);
     transform:translateX(calc(100% + 12px));visibility:hidden;transition:transform .34s cubic-bezier(.2,.8,.2,1),visibility .34s}
   #app.hasnp #np{transform:none;visibility:visible}
   #app.hasnp.npmin #np{transform:translateX(calc(100% - 30px))}
-  #app.hasnp.npmin #np:hover,#app.hasnp.npmin #np:focus-within{transform:translateX(calc(100% - 150px))}
-  .np-box{position:absolute;inset:0;border-radius:12px;overflow:hidden;background:rgba(24,24,30,.94);
+  /* chỉ hé ra khi rê chuột / dùng bàn phím (không dùng :focus-within: bấm chuột vào nút thu gọn để lại focus trên nút) */
+  #app.hasnp.npmin #np:hover,#app.hasnp.npmin #np:has(:focus-visible){transform:translateX(calc(100% - 150px))}
+  .np-box{position:absolute;inset:0;border-radius:12px 12px 0 0;overflow:hidden;background:rgba(24,24,30,.94);
     box-shadow:-12px 0 32px rgba(0,0,0,.45);transition:opacity .3s}
   #app.npmin .np-box{opacity:0;pointer-events:none}
-  #app.npmin #np:hover .np-box,#app.npmin #np:focus-within .np-box{opacity:.55}
-  .np-scroll{height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:10px;scrollbar-width:none}
+  #app.npmin #np:hover .np-box,#app.npmin #np:has(:focus-visible) .np-box{opacity:.55}
+  .np-scroll{height:100%;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:0 10px;scrollbar-width:none}
   .np-scroll::-webkit-scrollbar{display:none}
   .np-art{position:relative;flex:none;border-radius:10px;overflow:hidden}
   .np-art .cover.xl{width:100%;height:auto;aspect-ratio:1/1;border-radius:10px;box-shadow:none;filter:brightness(.5) saturate(.95);transition:filter .3s}
-  .np-art:hover .cover.xl,.np-art:focus-within .cover.xl{filter:brightness(.92)}
+  .np-box:has(.np-art:hover,.np-top:hover,.np-btn:focus-visible) .cover.xl{filter:brightness(.92)}
   .np-shade{position:absolute;inset:auto 0 0 0;height:46%;background:linear-gradient(to top,rgba(0,0,0,.78),transparent);pointer-events:none}
-  .np-btn{position:absolute;top:10px;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;
-    background:rgba(0,0,0,.55);color:#fff;opacity:0;transition:opacity .2s,transform .2s,background-color .15s}
+  /* thanh trên cùng (nút thu gọn ‹ tên bài › nút toàn màn hình): nằm đè lên đầu ảnh; cuộn xuống thì dính lại ở trên, nền đậm */
+  .np-top{position:sticky;top:0;z-index:3;flex:none;height:62px;margin:0 -10px -62px;padding:18px 20px 0;display:flex;align-items:flex-start;
+    gap:10px;transition:background-color .25s,box-shadow .25s,padding .25s}
+  #np.scrolled .np-top{padding-top:13px;background:rgba(16,16,22,.97);box-shadow:0 6px 18px rgba(0,0,0,.4)}
+  .np-tt{flex:1;min-width:0;align-self:center;margin-top:-5px;font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;
+    text-overflow:ellipsis;text-align:center;opacity:0;transition:opacity .25s}
+  #np.scrolled .np-tt{opacity:1}
+  .np-btn{flex:none;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+    background:rgba(0,0,0,.55);color:#fff;opacity:0;transition:opacity .2s,background-color .15s}
   .np-btn .ic{width:19px;height:19px}
-  .np-btn.l{left:10px;transform:translateX(-6px)}
-  .np-btn.r{right:10px;transform:translateX(6px)}
-  .np-art:hover .np-btn,.np-btn:focus-visible{opacity:1;transform:none}
-  .np-btn:hover{background:rgba(0,0,0,.8)}
+  .np-box:has(.np-art:hover,.np-top:hover) .np-btn,#np.scrolled .np-btn,.np-btn:focus-visible{opacity:1}
+  #np.scrolled .np-btn{background:rgba(255,255,255,.08)}
+  .np-btn:hover,#np.scrolled .np-btn:hover{background:rgba(0,0,0,.8)}
+  #np.scrolled .np-btn:hover{background:rgba(255,255,255,.16)}
   .np-meta{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:14px 8px 12px 16px}
   .np-meta .t{font-size:20px;font-weight:800;letter-spacing:-.2px;color:#fff}
   .np-meta .s{font-size:14px;color:rgba(255,255,255,.75)}
   .np-meta .icbtn{color:#fff}
   .np-meta .icbtn.on{color:var(--acc)}
-  .np-lyr{flex:1 0 320px;display:flex;flex-direction:column;min-height:320px;border-radius:10px;padding:14px 16px 0;
+  .np-lyr{flex:1 0 320px;display:flex;flex-direction:column;min-height:320px;border-radius:10px 10px 0 0;padding:14px 16px 0;
     background:var(--npc,#3a2a40);transition:background-color .6s}
   .np-lh{margin-bottom:8px}
   .np-lh b{font-size:15px}

@@ -1285,7 +1285,7 @@ function updatePlayerUI() {
     $('#npArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="npArt" class="cover');
     const el = $('#npArt'); if (el.dataset.art) fillArt(el);
   }
-  $('#npTitle').textContent = t.title; $('#npArtist').textContent = t.artist;
+  $('#npTitle').textContent = $('#npTopT').textContent = t.title; $('#npArtist').textContent = t.artist;
   $('#npLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#npLike').classList.toggle('on', !!t.liked);
   $('#npLike').setAttribute('aria-label', t.liked ? 'Bỏ thích' : 'Thích (thêm vào Bài hát đã thích)');
   ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
@@ -1314,14 +1314,17 @@ function setNpMin(on) {
   try { localStorage.setItem('gd_npmin', on ? '1' : ''); } catch (e) {}
   if (!on) { ensureLyrics(); setTimeout(() => syncLyrics(true), 280); }
 }
-$('#npHide').onclick = () => setNpMin(true);
+$('#npHide').onclick = e => { e.currentTarget.blur(); setNpMin(true); };
+// cuộn xuống: thanh chứa nút thu gọn / toàn màn hình dính lại ở trên và đậm màu lại
+$('#np .np-scroll').addEventListener('scroll', e => $('#np').classList.toggle('scrolled', e.currentTarget.scrollTop > 8), { passive: true });
 // Đang thu gọn: rê chuột thì thanh hé ra (CSS), bấm vào bất kỳ đâu trên thanh để mở hẳn.
 $('#np').addEventListener('click', e => {
   if (!$('#app').classList.contains('npmin')) return;
   e.preventDefault(); e.stopPropagation(); setNpMin(false);
 }, true);
 $('#npLike').onclick = () => cur() && toggleLike(cur().id);
-$('#npLyrFull').onclick = () => { if (!cur()) return; openPlayer(); if (!Lyrics.open) toggleLyrics(true); };
+// mở trình phát toàn màn hình (trang bài hát), không bật lời
+$('#npLyrFull').onclick = () => { if (!cur()) return; if (Lyrics.open) toggleLyrics(false); openPlayer(); };
 $('#app').classList.toggle('npmin', localStorage.getItem('gd_npmin') === '1');
 addEventListener('resize', () => { if (npVisible()) ensureLyrics(); });
 function openPlayer() {
