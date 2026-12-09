@@ -418,7 +418,7 @@ async function deleteTrack(id) {
   const t = S.byId.get(id); if (!t) return;
   if (t.cloud) { // bài từ máy tính: xóa hẳn trên Supabase, hoặc chỉ xóa bản đã tải
     const items = [{ label: 'Xóa vĩnh viễn (khỏi Supabase và mọi máy)', icon: 'trash', danger: true, fn: () => deleteCloudTrack(id) }];
-    if (S.have.has(id)) items.unshift({ label: 'Chỉ xóa bản đã tải trên iPhone (giải phóng bộ nhớ)', icon: 'cloud', fn: () => removeDownload(id) });
+    if (S.have.has(id)) items.unshift({ label: `Chỉ xóa bản đã tải trên ${DEVICE_NAME} (giải phóng bộ nhớ)`, icon: 'cloud', fn: () => removeDownload(id) });
     sheet(items, trackHead(t));
     return;
   }
@@ -2188,7 +2188,7 @@ async function downloadAll() {
 }
 async function removeAllDownloads() {
   const list = S.tracks.filter(t => t.cloud && S.have.has(t.id) && t.id !== curLoadedId);
-  if (!await confirmBox('Xóa các bản đã tải?', `${list.length} bài từ máy tính sẽ bị xóa khỏi bộ nhớ iPhone (vẫn còn trên mây, phát lại sẽ tự tải).`, 'Xóa')) return;
+  if (!await confirmBox('Xóa các bản đã tải?', `${list.length} bài từ máy tính sẽ bị xóa khỏi bộ nhớ ${DEVICE_NAME} (vẫn còn trên mây, phát lại sẽ tự tải).`, 'Xóa')) return;
   for (const t of list) { await dbDel('blobs', t.id); S.have.delete(t.id); }
   render(); toast('Đã giải phóng bộ nhớ');
 }
@@ -2363,13 +2363,22 @@ function cardHTML(t, l, i) {
 }
 const liked = () => S.tracks.filter(t => t.liked);
 
+/* Tên thiết bị cho lời nhắn ("iPhone", "iPad", "điện thoại", "máy tính"). iPad mới báo mình là Mac nên xét thêm màn cảm ứng. */
+const DEVICE_NAME = (() => {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPod/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
+  return /Android|Mobi/.test(ua) ? 'điện thoại' : 'máy tính';
+})();
+const IS_IOS = DEVICE_NAME === 'iPhone' || DEVICE_NAME === 'iPad';
+// Thư viện trống: ai cũng dùng được ngay như khách (nhạc chỉ lưu trong trình duyệt); đăng nhập chỉ dành cho chủ sở hữu.
 function emptyHTML() {
-  const cloud = Cloud.ready && !Cloud.loggedIn
-    ? `<p style="margin-bottom:12px"><button class="btn acc" data-act="cloud">${ic('cloud')} Đăng nhập để lấy nhạc từ máy tính</button></p>` : '';
+  const where = IS_IOS ? `trong app Tệp trên ${DEVICE_NAME}` : `trên ${DEVICE_NAME} của bạn`;
   return `<div class="empty"><div class="big">${ic('note')}</div><h2>Thư viện đang trống</h2>
-    <p>Thêm các file nhạc (MP3, M4A…) từ app Tệp trên iPhone, hoặc đăng nhập để lấy nhạc đã tải lên từ máy tính.</p>
-    ${cloud}<button class="btn ${cloud ? '' : 'acc'}" data-act="import">${ic('plus')} Thêm nhạc từ iPhone</button>
-    <p style="margin-top:18px"><button class="btn" data-act="help">${ic('info')} Cách đưa nhạc vào iPhone</button></p></div>`;
+    <p>Chọn các file nhạc (MP3, M4A…) ${where}. Nhạc chỉ lưu trong trình duyệt này, không gửi đi đâu.</p>
+    <button class="btn acc" data-act="import">${ic('plus')} Thêm nhạc của bạn</button>
+    ${IS_IOS ? `<p style="margin-top:14px"><button class="btn" data-act="help">${ic('info')} Cách đưa nhạc vào ${DEVICE_NAME}</button></p>` : ''}
+    ${Cloud.ready && !Cloud.loggedIn ? `<p class="owner muted">Chủ sở hữu? <button class="lnk" data-act="cloud">Đăng nhập</button></p>` : ''}</div>`;
 }
 function installBanner() {
   const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -2635,7 +2644,8 @@ function vProfile() {
   const email = Cloud.loggedIn && Cloud.user ? Cloud.user.email : '';
   let h = `<div class="subtop"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button></div>
     <div class="dhead"><button class="avbtn big" data-act="avatar" aria-label="Đổi ảnh đại diện">${avatarHTML('lg')}<span class="cam">${ic('image')}</span></button>
-    <h1>${esc(displayName())}</h1><div class="muted">${email ? esc(email) : 'Chưa đăng nhập · hồ sơ chỉ lưu trên máy này'}</div></div>
+    <h1>${esc(displayName())}</h1><div class="muted">${email ? esc(email) : 'Khách'}</div></div>
+    ${email ? '' : `<p class="guest-note">${ic('info')}<span>Bạn đang dùng như khách — nhạc chỉ lưu trên trình duyệt này.</span></p>`}
     <div class="stats"><div><b>${S.tracks.length}</b><small>bài hát</small></div><div><b>${S.playlists.length}</b><small>playlist</small></div>
     <div><b>${liked().length}</b><small>đã thích</small></div><div><b>${plays}</b><small>lượt nghe</small></div></div>`;
   h += listenChartHTML();
@@ -2643,7 +2653,7 @@ function vProfile() {
     <button class="it" data-act="avatar">${ic('image')}<span>Đổi ảnh đại diện</span></button>
     ${S.artIds.has('me:avatar') ? `<button class="it" data-act="avatarDel">${ic('trash')}<span>Xóa ảnh đại diện</span></button>` : ''}
     <button class="it" data-act="rename">${ic('edit')}<span>Đổi tên hiển thị</span></button>
-    ${Cloud.ready ? `<button class="it" data-act="cloud">${ic('cloud')}<span>${Cloud.loggedIn ? 'Nhạc từ máy tính (Supabase)' : 'Đăng nhập để lấy nhạc từ máy tính'}</span></button>` : ''}
+    ${Cloud.ready ? `<button class="it" data-act="cloud">${ic('cloud')}<span>${Cloud.loggedIn ? 'Nhạc từ máy tính (Supabase)' : 'Chủ sở hữu? Đăng nhập'}</span></button>` : ''}
     <button class="it" data-act="info">${ic('info')}<span>Thông tin bộ nhớ</span></button>
     ${Cloud.loggedIn ? `<button class="it danger" data-act="logout">${ic('logout')}<span>Đăng xuất</span></button>
     <button class="it danger" data-act="logoutAll">${ic('logout')}<span>Đăng xuất khỏi mọi thiết bị</span></button>` : ''}</div>`;
@@ -2808,7 +2818,7 @@ function doAct(a) {
 }
 
 function showHelp() {
-  openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Cách đưa nhạc vào iPhone</div>
+  openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Cách đưa nhạc vào ${DEVICE_NAME}</div>
     <p><b>Cách nhanh nhất (đồng bộ từ máy tính):</b> bỏ file nhạc vào thư mục <b>music</b> trên máy tính (chỉ cần đặt tên file là tên bài: nghệ sĩ và ảnh bìa được tự tìm), nháy đúp <b>them_nhac.bat</b>. Trong app: Thư viện → nút ☁ → đăng nhập (chỉ cần một lần). Từ đó, mỗi lần mở app hoặc kéo trang xuống, bài mới sẽ tự hiện. Tải lên xong có thể xóa nhạc trên máy tính; muốn xóa bài thì xóa ngay trong app.</p>
     <p style="margin-top:14px"><b>Hoặc nhập thủ công:</b></p>
     <p><b>1. Chép nhạc từ máy tính Windows lên iCloud Drive:</b> vào icloud.com → iCloud Drive (hoặc dùng app iCloud cho Windows) và tải các file MP3/M4A lên một thư mục, ví dụ “Nhac”.</p>
@@ -2825,9 +2835,9 @@ async function showInfo() {
   openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Giai Điệu</div>
     <p><b>${S.tracks.length}</b> bài hát · <b>${(bytes / 1048576).toFixed(0)} MB</b> · <b>${S.playlists.length}</b> playlist · tổng ${totalTime(S.tracks)}</p>${used}
     ${cl ? `<p>${cl} bài đồng bộ từ máy tính qua Supabase (kho riêng tư, chỉ tài khoản của bạn đọc được). Xóa app khỏi màn hình chính thì chỉ mất bản đã tải; đăng nhập lại là có.</p>` : ''}
-    <p>Nhạc nhập bằng nút + chỉ lưu trên iPhone này, không gửi đi đâu. Nếu xóa app khỏi màn hình chính, nhạc đó cũng bị xóa.</p>
-    <button class="it" data-h>${ic('info')}<span>Cách đưa nhạc vào iPhone</span></button></div>`);
-  overlay.querySelector('[data-h]').onclick = showHelp;
+    <p>Nhạc thêm bằng nút + chỉ lưu trong trình duyệt trên ${DEVICE_NAME} này, không gửi đi đâu. Xóa dữ liệu trình duyệt${IS_IOS ? ' hoặc xóa app khỏi màn hình chính' : ''} thì nhạc đó cũng bị xóa.</p>
+    ${IS_IOS ? `<button class="it" data-h>${ic('info')}<span>Cách đưa nhạc vào ${DEVICE_NAME}</span></button>` : ''}</div>`);
+  const h = overlay.querySelector('[data-h]'); if (h) h.onclick = showHelp;
 }
 
 /* ---------------- chọn nhiều bài ----------------

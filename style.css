@@ -116,6 +116,13 @@ h2 small{font-size:13px;font-weight:500}
 .empty .big .ic{width:36px;height:36px}
 .empty h2{color:var(--tx);margin:0 0 8px}
 .empty p{margin-bottom:18px}
+.empty .owner{margin:26px 0 0;font-size:14px}
+.lnk{color:var(--tx);font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:4px 2px}
+.lnk:hover{color:var(--acc)}
+/* Hồ sơ của khách: nhắc nhạc chỉ lưu trên trình duyệt này */
+.guest-note{display:flex;align-items:center;gap:8px;margin:2px auto 12px;max-width:420px;padding:9px 14px;border-radius:10px;
+  background:var(--bg2);color:var(--mut);font-size:13px;text-align:left}
+.guest-note .ic{width:17px;height:17px;flex:none;color:var(--acc)}
 .banner{background:linear-gradient(135deg,#3a2230,#2a2438);border-radius:10px;padding:12px 14px;font-size:13.5px;margin-bottom:12px;display:flex;gap:10px;align-items:flex-start}
 .banner b{color:var(--acc)}
 .banner .x{margin-left:auto;color:var(--mut);width:28px;height:28px}

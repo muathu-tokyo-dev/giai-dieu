@@ -36,6 +36,12 @@ test('[app] xóa dữ liệu cũ và khởi động với thư viện trống', 
   localStorage.clear();
   await loadApp();
   ok(view().textContent.includes('Thư viện đang trống'), 'phải hiện màn hình trống');
+  // người mới (khách): nút chính là thêm nhạc của mình; đăng nhập chỉ là dòng phụ cho chủ sở hữu
+  ok(view().querySelector('.empty .btn.acc[data-act="import"]'), 'nút chính phải là Thêm nhạc của bạn');
+  ok(!view().querySelector('.empty .btn.acc[data-act="cloud"]'), 'đăng nhập không được là nút chính');
+  ok(view().textContent.includes('Nhạc chỉ lưu trong trình duyệt này'), 'phải nói rõ nhạc chỉ lưu trên máy');
+  ok(!/iPhone/.test(view().textContent), 'trình duyệt máy tính không được ghi "iPhone": ' + view().textContent);
+  if (w.eval('Cloud.ready')) ok(view().querySelector('.empty .owner [data-act="cloud"]'), 'thiếu dòng "Chủ sở hữu? Đăng nhập"');
 });
 
 test('[app] nhập nhạc: đọc thẻ, bỏ file trùng và file không phải nhạc', async () => {
@@ -185,9 +191,11 @@ test('[app] điện thoại (iOS): chạm chọn bài là phát luôn, kể cả
       const rows = [...view().querySelectorAll('[data-l]')];
       ok(rows.length >= 2, 'thiếu danh sách bài');
       const row = rows.find(r => !w.eval('cur')() || r.dataset.id !== w.eval('cur')().id) || rows[0];
+      await wait(300); calls.length = 0;   // bỏ các lệnh phát còn sót từ lượt trước (vd. tự thử lại khi file giả lỗi)
       tap(row);
       await until(() => realPlay().length, 3000, phase + ': bài không được gọi phát');
-      ok(realPlay().every(c => c.ok), phase + ': iOS chặn phát, phải bấm nút phát: ' + JSON.stringify(calls));
+      await wait(100);
+      ok(realPlay().at(-1).ok && realPlay().at(-1).src === a.src, phase + ': iOS chặn phát, phải bấm nút phát: ' + JSON.stringify(calls));
       ok(calls.some(c => c.gesture), phase + ': không mở khóa ngay trong cú chạm');
       eq(w.eval('cur')().id, row.dataset.id, phase);
     }
@@ -295,7 +303,8 @@ test('[app] hồ sơ khi chưa đăng nhập: đổi tên, ảnh đại diện (
   w.setTab('home');
   const btn = view().querySelector('[data-act="profile"]');
   ok(btn, 'Trang chủ thiếu nút hồ sơ'); btn.click();
-  ok(view().textContent.includes('Chưa đăng nhập'), 'trang hồ sơ: ' + view().textContent.slice(0, 120));
+  ok(view().textContent.includes('Khách'), 'trang hồ sơ: ' + view().textContent.slice(0, 120));
+  ok(view().querySelector('.guest-note') && view().querySelector('.guest-note').textContent.includes('nhạc chỉ lưu trên trình duyệt này'), 'thiếu ghi chú khách');
   ok(view().querySelector('.stats'), 'thiếu thống kê');
   const p = w.renameMe();
   await until(() => w.document.querySelector('#overlay form'));
@@ -423,7 +432,7 @@ test('[app] thanh Đang phát bên phải: hiện khi chọn bài, thu gọn th�
     ok(app.classList.contains('hasnp'), 'chọn bài phải mở thanh Đang phát');
     const shown = () => w.innerWidth - np.getBoundingClientRect().left;  // phần thanh đang nằm trong màn hình
     await until(() => shown() > 250, 2000, 'thanh chưa trượt ra');
-    eq(w.document.querySelector('#npTitle').textContent, t.title);
+    await until(() => w.document.querySelector('#npTitle').textContent === t.title, 2000, 'tên bài: ' + w.document.querySelector('#npTitle').textContent);
     eq(w.document.querySelector('#npArtist').textContent, t.artist);
     await until(() => w.document.querySelector('#npLyr .ln'), 3000, 'lời đã lưu trên máy phải hiện ngay');
     ok(w.document.querySelector('#npLyr').textContent.includes('Dòng hai'));
@@ -695,8 +704,12 @@ test('[màu] trình phát, thanh phát nhỏ và đầu trang lấy màu theo �
     'trình phát chưa lấy màu ảnh bìa: ' + w.document.querySelector('#player').style.getPropertyValue('--pc'));
   eq(w.document.querySelector('#mini').style.getPropertyValue('--mc'), w.uiColor([204, 51, 51], 0.22));
   // bài không có ảnh: quay về màu theo tên, không giữ màu bài trước
+  // tắt tự phát tiếp: file nhạc giả rất ngắn, hết bài là app tự chuyển sang bài khác (có ảnh) trước khi kịp kiểm tra
+  const ap = S().autoplay; S().autoplay = false;
   w.startQueue([autoIds['Khác 2']], 0);
-  await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc').endsWith('66'), 3000, 'còn màu của bài trước');
+  await until(() => w.document.querySelector('#player').style.getPropertyValue('--pc').endsWith('66'), 3000,
+    'còn màu của bài trước: ' + (w.eval('cur')() || {}).title);
+  w.document.querySelector('#audio').pause(); S().autoplay = ap;
   eq(w.document.querySelector('#mini').style.getPropertyValue('--mc'), '');
   w.go({ v: 'artist', a: 'Người Khác' });
   const bg = await until(() => view().querySelector('.dbg.on'), 3000, 'đầu trang nghệ sĩ chưa có màu');
