@@ -17,20 +17,34 @@
 <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=15">
+<!-- Số ?v=… phải khớp VERSION trong sw.js (test kiểm tra). Nhờ đó index.html mới không bao giờ chạy cùng app.js / style.css cũ
+     còn trong bộ nhớ đệm (lỗi "đứng ở màn hình chờ" ngay sau khi cập nhật). -->
+<style data-app>
+/* Màn hình chờ: đặt ngay trong trang để không phụ thuộc style.css / app.js. App ẩn nó khi vẽ xong;
+   nếu vì lý do gì app không chạy được thì sau 2,5 giây nó vẫn tự ẩn. */
+#splash{position:fixed;inset:0;z-index:999;background:#000;display:flex;align-items:center;justify-content:center;
+  transition:opacity .3s ease;animation:splashOut .3s ease 2.5s forwards}
+#splash img{width:112px;height:112px;animation:splashPop .6s cubic-bezier(.2,.8,.2,1) both}
+#splash.out{opacity:0;pointer-events:none}
+@keyframes splashOut{to{opacity:0;visibility:hidden}}
+@keyframes splashPop{from{transform:scale(.86);opacity:0}}
+@media (prefers-reduced-motion:reduce){#splash img{animation:none}}
+</style>
 </head>
 <body>
-<!-- Màn hình chờ lúc mở app: nền đen + logo, app tự ẩn khi đã sẵn sàng (style.css có hẹn giờ ẩn dự phòng). -->
-<div id="splash" aria-hidden="true" style="position:fixed;inset:0;z-index:999;background:#000;display:flex;align-items:center;justify-content:center"><img src="icons/icon-512.png" alt="" style="width:112px;height:112px"></div>
+<!-- Màn hình chờ lúc mở app: nền đen + logo -->
+<div id="splash" aria-hidden="true"><img src="icons/icon-512.png" alt=""></div>
 <div id="app">
   <div id="fx" aria-hidden="true"><canvas></canvas></div>
   <div id="ptr"></div>
   <aside id="side" aria-label="Điều hướng">
-    <div class="brand"><img src="icons/logo.svg" alt=""><b>Giai Điệu</b></div>
+    <div class="brand"><img src="icons/logo.svg" alt=""><b>Giai Điệu</b>
+      <button id="sideTog" class="icbtn" aria-label="Thu gọn thanh bên" title="Thu gọn thanh bên" aria-expanded="true" data-ic="panel"></button></div>
     <nav class="snav">
-      <button data-tab="home" class="on"><span data-ic="home"></span>Trang chủ</button>
-      <button data-tab="search"><span data-ic="search"></span>Tìm kiếm</button>
-      <button data-tab="library"><span data-ic="library"></span>Thư viện</button>
+      <button data-tab="home" class="on" title="Trang chủ"><span data-ic="home"></span>Trang chủ</button>
+      <button data-tab="search" title="Tìm kiếm"><span data-ic="search"></span>Tìm kiếm</button>
+      <button data-tab="library" title="Thư viện"><span data-ic="library"></span>Thư viện</button>
     </nav>
     <div class="shead"><b>Playlist của bạn</b><button class="icbtn" data-act="newPlaylist" aria-label="Tạo playlist" data-ic="plus"></button></div>
     <div id="sideList"></div>
@@ -124,8 +138,8 @@
 <input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.aif,.aiff" hidden>
 <input id="imgFile" type="file" accept="image/*" hidden>
 <audio id="audio" playsinline preload="auto" x-webkit-airplay="allow"></audio>
-<script src="lib.js"></script>
-<script src="cloud.js"></script>
-<script src="app.js"></script>
+<script src="lib.js?v=15"></script>
+<script src="cloud.js?v=15"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>

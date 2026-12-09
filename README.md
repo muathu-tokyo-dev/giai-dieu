@@ -38,7 +38,7 @@ Web app (PWA) cho iPhone, Android, máy tính · nhạc đồng bộ qua kho ri�
 
 ## 🚀 Bắt đầu
 
-**1. Cài lên iPhone:** mở `https://<tên-github>.github.io/giai-dieu/` bằng **Safari** → **Chia sẻ** → **Thêm vào MH chính**.
+**1. Cài lên iPhone:** mở `https://muathu-tokyo-dev.github.io/giai-dieu/` bằng **Safari** → **Chia sẻ** → **Thêm vào MH chính**.
 
 > [!IMPORTANT]
 > Thêm nhạc **sau khi** đã cài lên màn hình chính. Nhạc thêm trong tab Safari không có trong app đã cài.
@@ -81,7 +81,7 @@ py tools\tao_anh_tram.py       :: vẽ lại ảnh bìa playlist tâm trạng (i
 py tests\run.py                :: chạy toàn bộ test (cần Edge hoặc Chrome)
 ```
 
-Cập nhật code: tăng phiên bản trong `sw.js` (`giaidieu-v14` → `v15`), commit, push. Đóng hẳn app trên iPhone rồi mở lại.
+Cập nhật code: tăng `VERSION` trong `sw.js` **và** số `?v=` trong `index.html` (test báo nếu lệch), commit, push. Đóng hẳn app trên iPhone rồi mở lại.
 </details>
 
 <details>

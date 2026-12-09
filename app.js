@@ -58,6 +58,7 @@ const IC = {
   drag: ['s', '<path d="M4 9h16M4 15h16"/>'],
   check: ['s', '<path d="M5 12.5l4.5 4.5L19 7.5"/>'],
   minus: ['s', '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'],
+  panel: ['s', '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16M6 8.5h1M6 11.5h1"/>'],
   cast: ['s', '<path d="M6 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/><path d="M12 14.5l5 6.5H7z"/>'],
   expand: ['s', '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'],
   vol: ['s', '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>'],
@@ -2074,10 +2075,28 @@ function go(r) { S.sel = null; S.stack.push(r); render(); $('#view').scrollTop =
 function back() { S.sel = null; S.stack.pop(); render(); }
 function setTab(tab) {
   S.sel = null;
-  if (S.tab === tab && !S.stack.length) { $('#view').scrollTop = 0; return; }
+  if (S.tab === tab && !S.stack.length) { scrollToTop($('#view')); return; }
   S.tab = tab; S.stack = [];
   markTabs(); render(); $('#view').scrollTop = 0;
   if (tab === 'search') setTimeout(() => { const i = isDesk() ? $('#tq') : $('#q'); if (i && (!S.q || isDesk())) i.focus(); }, 60);
+}
+/* Bấm lại tab đang mở (nút Trang chủ…): cuộn lên đầu trang thật nhanh nhưng mượt (chậm lúc đầu, nhanh dần, chậm lại khi tới
+   đầu trang), thời gian theo quãng đường, tối đa 0,75 giây. Lăn chuột / chạm vào trang thì dừng ngay. */
+function scrollToTop(el) {
+  const from = el.scrollTop;
+  cancelAnimationFrame(el._toTop);
+  if (from <= 0) return;
+  if (reduceMotion.matches) { el.scrollTop = 0; return; }
+  const dur = Math.min(750, 260 + from / 8), t0 = performance.now();
+  const stop = () => { cancelAnimationFrame(el._toTop); el.removeEventListener('wheel', stop); el.removeEventListener('touchstart', stop); };
+  el.addEventListener('wheel', stop, { passive: true }); el.addEventListener('touchstart', stop, { passive: true });
+  const ease = p => p < 0.5 ? 8 * p ** 4 : 1 - (-2 * p + 2) ** 4 / 2;
+  const step = now => {
+    const p = Math.min(1, (now - t0) / dur);
+    el.scrollTop = Math.round(from * (1 - ease(p)));
+    if (p < 1) el._toTop = requestAnimationFrame(step); else stop();
+  };
+  el._toTop = requestAnimationFrame(step);
 }
 const markTabs = () => document.querySelectorAll('#tabs button, .snav button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) setTab(b.dataset.tab); });
@@ -2090,6 +2109,15 @@ const isDesk = () => matchMedia('(min-width: 768px)').matches;
   if (g) { const s = g.dataset.go, k = s.indexOf(':'); S.stack = []; go(k < 0 ? { v: s } : { v: s.slice(0, k), a: s.slice(k + 1) }); }
 }));
 $('#tBack').onclick = () => { if (S.stack.length) back(); };
+// Thu gọn / mở rộng thanh bên (chỉ còn icon), nhớ lựa chọn.
+function setSideMin(on) {
+  $('#app').classList.toggle('sidemin', on);
+  const b = $('#sideTog'), label = on ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên';
+  b.setAttribute('aria-label', label); b.title = label; b.setAttribute('aria-expanded', String(!on));
+  try { localStorage.setItem('gd_sidemin', on ? '1' : ''); } catch (e) {}
+}
+$('#sideTog').onclick = e => { e.stopPropagation(); setSideMin(!$('#app').classList.contains('sidemin')); };
+setSideMin(localStorage.getItem('gd_sidemin') === '1');
 const tq = $('#tq');
 tq.addEventListener('input', () => {
   S.q = tq.value;
@@ -2100,7 +2128,7 @@ tq.addEventListener('keydown', e => { if (e.key === 'Escape') tq.blur(); });
 function renderSide() {
   if (!isDesk()) return;
   const r = route(), here = r.v + (r.a != null ? ':' + r.a : '');
-  const item = (go, cover, t, sub) => `<button class="srow${here === go ? ' on' : ''}" data-go="${esc(go)}">${cover}<div class="meta"><div class="t">${esc(t)}</div><div class="s">${esc(sub)}</div></div></button>`;
+  const item = (go, cover, t, sub) => `<button class="srow${here === go ? ' on' : ''}" data-go="${esc(go)}" title="${esc(t)}">${cover}<div class="meta"><div class="t">${esc(t)}</div><div class="s">${esc(sub)}</div></div></button>`;
   const h = item('liked', `<div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, 'Bài hát đã thích', `Playlist · ${liked().length} bài`)
     + S.playlists.slice().reverse().map(p => item('playlist:' + p.id, playlistCover(p, 'sm'), p.name, `Playlist · ${plTracks(p).length} bài`)).join('')
     + artistPlaylists().map(a => item('artist:' + a.name, artistCover(a, 'sm'), a.name, `Nghệ sĩ · ${a.ids.length} bài`)).join('');
@@ -2692,7 +2720,14 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
     mx = e.clientX; my = e.clientY; kick();
   }, { passive: true });
   document.documentElement.addEventListener('mouseleave', () => { mx = my = -1e4; kick(); });
-  let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(setup, 150); });
+  // Đổi zoom trình duyệt / tỉ lệ màn hình (kéo cửa sổ sang màn hình khác) cũng đổi devicePixelRatio: vẽ lại cho nét và khớp chuột.
+  let rt; const later = () => { clearTimeout(rt); rt = setTimeout(setup, 150); };
+  addEventListener('resize', later);
+  (function watchDpr() {
+    const mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    const f = () => { mq.removeEventListener('change', f); later(); watchDpr(); };
+    if (mq.addEventListener) mq.addEventListener('change', f);
+  })();
   fine.addEventListener && fine.addEventListener('change', setup);
   setup();
 })();
@@ -2728,7 +2763,7 @@ function framedByOtherSite() {
     return;
   }
   restoreState();
-  render(); updatePlayerUI(); updateTimerTxt(); hideSplash();
+  try { render(); updatePlayerUI(); updateTimerTxt(); } finally { hideSplash(); }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
   // Kết nối Supabase sau khi giao diện đã hiện, để mở app nhanh kể cả khi mạng chậm.
   if (await Cloud.init()) { render(); syncCloud({ quiet: true }); }

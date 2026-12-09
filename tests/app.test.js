@@ -311,6 +311,57 @@ test('[app] máy tính: sidebar, thanh tìm kiếm ở trên, thanh phát dướ
   ok(cover, 'thiếu ảnh');
 });
 
+test('[app] máy tính: thu gọn thanh bên, nút Trang chủ cuộn mượt lên đầu, chấm nền khớp chuột ở mọi tỉ lệ màn hình', async () => {
+  frame.style.width = '1100px';
+  try {
+    await until(() => w.innerWidth >= 1000);
+    w.setTab('home'); w.render();
+    const app = w.document.querySelector('#app'), side = w.document.querySelector('#side'), tog = w.document.querySelector('#sideTog');
+    const wide = side.getBoundingClientRect().width;
+    tog.click();
+    ok(app.classList.contains('sidemin'), 'bấm nút phải thu gọn thanh bên');
+    await until(() => side.getBoundingClientRect().width < 90, 2000, 'thanh bên chưa thu gọn: ' + side.getBoundingClientRect().width);
+    eq(w.localStorage.getItem('gd_sidemin'), '1', 'phải nhớ trạng thái');
+    eq(tog.getAttribute('aria-expanded'), 'false');
+    tog.click();
+    await until(() => Math.abs(side.getBoundingClientRect().width - wide) < 2, 2000, 'thanh bên chưa mở lại');
+    ok(!app.classList.contains('sidemin') && !w.localStorage.getItem('gd_sidemin'));
+    ok(w.document.querySelector('#tBack').disabled, 'ở trang chính: nút quay lại phải mờ đi');
+
+    const v = view();
+    v.insertAdjacentHTML('beforeend', '<div id="tall" style="height:4000px"></div>');
+    v.scrollTop = 3000; const from = v.scrollTop; ok(from > 1000, 'trang chưa đủ dài để thử cuộn');
+    w.setTab('home');
+    ok(v.scrollTop > from / 2, 'không được nhảy thẳng lên đầu');
+    await new Promise(r => setTimeout(r, 200));
+    ok(v.scrollTop > 0 && v.scrollTop < from, 'phải đang cuộn dần: ' + v.scrollTop);
+    await until(() => v.scrollTop === 0, 2000, 'chưa cuộn lên tới đầu');
+    v.querySelector('#tall').remove();
+
+    const cv = w.document.querySelector('#fx canvas');
+    const old = [cv.width, cv.height];
+    cv.width = w.innerWidth * 2; cv.height = w.innerHeight * 2;          // như màn hình tỉ lệ 200%
+    near(cv.getBoundingClientRect().width, w.innerWidth, 1, 'canvas phải phủ đúng cửa sổ, không phóng theo số điểm ảnh');
+    near(cv.getBoundingClientRect().height, w.innerHeight, 1);
+    [cv.width, cv.height] = old;
+  } finally { frame.style.width = '390px'; w.setSideMin(false); }
+  await until(() => w.innerWidth < 400);
+});
+
+test('[app] cập nhật app: index.html luôn đi cùng đúng phiên bản app.js / style.css; màn hình chờ tự ẩn kể cả khi app lỗi', async () => {
+  const html = await (await fetch('../index.html')).text(), sw = await (await fetch('../sw.js')).text();
+  const ver = (sw.match(/const VERSION = (\d+);/) || [])[1];
+  ok(ver, 'sw.js thiếu VERSION');
+  for (const f of ['style.css', 'lib.js', 'cloud.js', 'app.js']) {
+    const m = html.match(new RegExp(f.replace('.', '[.]') + '[?]v=([0-9]+)'));
+    ok(m, 'index.html phải gọi ' + f + '?v=…'); eq(m[1], ver, f + ': số phiên bản trong index.html khác sw.js');
+  }
+  ok(!/(href|src)="(style\.css|lib\.js|cloud\.js|app\.js)"/.test(html), 'còn chỗ gọi file không có số phiên bản');
+  const style = (html.match(/<style data-app>([\s\S]*?)<\/style>/) || [])[1] || '';
+  ok(/#splash\{[^}]*animation:splashOut[^}]*\d(\.\d+)?s forwards/.test(style) && style.includes('@keyframes splashOut'),
+    'màn hình chờ phải có hẹn giờ tự ẩn ngay trong index.html');
+});
+
 test('[app] thanh thời lượng tự vẽ: bấm để tua, phím mũi tên; âm lượng nhớ lại', async () => {
   const sk = w.document.querySelector('#seek');
   eq(sk.getAttribute('role'), 'slider'); ok(sk.querySelector('.fill') && sk.querySelector('.knob'), 'thiếu phần vẽ của thanh');
@@ -322,10 +373,12 @@ test('[app] thanh thời lượng tự vẽ: bấm để tua, phím mũi tên; �
     const ev = (type, x) => sk.dispatchEvent(new w.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 3, pointerType: 'touch', button: 0, clientX: x, clientY: y }));
     ev('pointerdown', r.left + r.width * 0.5); ev('pointerup', r.left + r.width * 0.5);
     const a = w.document.querySelector('#audio');
-    near(a.currentTime / a.duration, 0.5, 0.03, 'bấm giữa thanh phải tua tới giữa bài');
+    // Bài chưa nạp xong (S.needsLoad) thì app nhớ vị trí tua để phát từ đó; đã nạp thì tua thẳng.
+    const pos = () => S().needsLoad ? S().pendingPos / t.duration : a.currentTime / a.duration;
+    near(pos(), 0.5, 0.03, 'bấm giữa thanh phải tua tới giữa bài');
     ok(sk.style.getPropertyValue('--p').startsWith('5'), 'phần đã chạy: ' + sk.style.getPropertyValue('--p'));
     sk.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    ok(a.currentTime < 0.2, 'phím Home phải về đầu bài');
+    ok(pos() < 0.05, 'phím Home phải về đầu bài');
   } finally { w.eval('audio').pause(); w.closePlayer(); }
   if (w.eval('volOK')) {
     w.eval('VOL.v = 0.6; VOL.muted = false; applyVol(true)');

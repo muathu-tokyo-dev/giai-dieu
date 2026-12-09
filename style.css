@@ -318,13 +318,6 @@ html.novol .vol{display:none!important}
 .desk{display:none!important}
 #side,#topbar{display:none}
 
-/* ---------------- màn hình chờ ---------------- */
-#splash{transition:opacity .35s ease;animation:splashOut .4s ease 6s forwards}
-#splash img{animation:splashPop .7s cubic-bezier(.2,.8,.2,1) both}
-#splash.out{opacity:0;pointer-events:none}
-@keyframes splashOut{to{opacity:0;visibility:hidden}}
-@keyframes splashPop{from{transform:scale(.86);opacity:0}}
-
 /* ---------------- lời chào gõ chữ ---------------- */
 .tw::after{content:'';display:inline-block;width:3px;height:.86em;margin-left:4px;vertical-align:-.06em;border-radius:1px;
   background:var(--acc);animation:caret 1s steps(1) infinite}
@@ -332,11 +325,11 @@ html.novol .vol{display:none!important}
 
 /* ---------------- nền: chấm sáng hút theo chuột (máy tính), lấp lánh nhẹ (điện thoại / tablet) ---------------- */
 #fx{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
-#fx canvas{position:absolute;inset:0;display:none}
+#fx canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:none}
 #fx i{position:absolute;width:3px;height:3px;border-radius:50%;background:#cfe2ff;opacity:0;
   box-shadow:0 0 6px 1px rgba(140,190,255,.7);animation:twinkle var(--d,6s) ease-in-out var(--dl,0s) infinite}
 @keyframes twinkle{0%,100%{opacity:0;transform:scale(.4)}50%{opacity:var(--o,.5);transform:scale(1)}}
-@media (prefers-reduced-motion:reduce){#fx i{animation:none;opacity:.18}.tw::after{animation:none}#splash img{animation:none}}
+@media (prefers-reduced-motion:reduce){#fx i{animation:none;opacity:.18}.tw::after{animation:none}}
 
 /* ---------------- ảnh bìa playlist tự động (ảnh vẽ theo chủ đề) ---------------- */
 .cover.st.art{background-size:cover;background-position:center;align-items:flex-start;justify-content:flex-end;padding:10px 12px}
@@ -379,7 +372,21 @@ html.novol .vol{display:none!important}
 
   #side{grid-area:side;display:flex;flex-direction:column;min-height:0;margin-bottom:8px;border-radius:12px;
     background:rgba(24,24,30,.78);padding:16px 10px 10px}
-  .brand{display:flex;align-items:center;gap:10px;padding:0 8px 14px;font-size:18px;letter-spacing:-.2px}
+  #app{transition:grid-template-columns .25s ease}
+  .brand{display:flex;align-items:center;gap:10px;padding:0 0 14px 8px;font-size:18px;letter-spacing:-.2px;white-space:nowrap}
+  #sideTog{margin-left:auto;width:36px;height:36px;color:var(--mut)}
+  #sideTog:hover{color:var(--tx)}
+  #sideTog .ic{width:21px;height:21px}
+  .icbtn:disabled{opacity:.35;cursor:default;background:rgba(255,255,255,.04)}
+  /* thanh bên thu gọn: chỉ còn icon và ảnh bìa */
+  #app.sidemin{--sidew:76px}
+  #app.sidemin #side{padding:14px 8px 10px}
+  #app.sidemin .brand{flex-direction:column;gap:10px;padding:0 0 10px}
+  #app.sidemin .brand b,#app.sidemin .shead b,#app.sidemin .srow .meta{display:none}
+  #app.sidemin #sideTog{margin:0}
+  #app.sidemin .snav button{justify-content:center;font-size:0;gap:0;padding:10px 0}
+  #app.sidemin .shead{justify-content:center;padding:10px 0 0}
+  #app.sidemin .srow{justify-content:center;padding:5px 0}
   .brand img{width:32px;height:32px;border-radius:8px}
   .snav button{display:flex;align-items:center;gap:14px;width:100%;padding:10px 10px;border-radius:8px;color:var(--mut);font-weight:700;font-size:15px}
   .snav button:hover{color:var(--tx);background:rgba(255,255,255,.05)}
