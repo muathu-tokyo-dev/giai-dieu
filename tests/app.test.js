@@ -65,11 +65,49 @@ test('[app] nhập nhạc: đọc thẻ, bỏ file trùng và file không phải
   files.ids = by;
 });
 
-test('[app] nhập M4A dạng DASH: bỏ qua và báo rõ lý do', async () => {
+test('[app] nhập M4A dạng DASH hỏng (không đọc được bảng mẫu): bỏ qua và báo rõ lý do', async () => {
   const n = S().tracks.length;
   await w.importFiles([F.file(F.m4a({ title: 'Bài DASH', artist: 'A', album: 'B', dash: true }), 'dash.m4a', 'audio/mp4')]);
-  eq(S().tracks.length, n, 'không được thêm file DASH');
+  eq(S().tracks.length, n, 'không được thêm file DASH hỏng');
   ok(w.document.querySelector('#toast').textContent.includes('DASH'), 'thông báo: ' + w.document.querySelector('#toast').textContent);
+  ok(!w.document.querySelector('#toast').textContent.includes('them_nhac'), 'khách không có them_nhac.bat');
+});
+
+test('[app] nhập M4A dạng DASH thật (như tải từ YouTube): tự chuyển sang M4A thường, giữ nguyên âm thanh và thông tin bài', async () => {
+  const r = await fetch('/__fixture/dash.m4a');
+  if (!r.ok) skip('chưa cài PyAV để tạo file DASH mẫu (py -m pip install av numpy)');
+  const src = new Uint8Array(await r.arrayBuffer());
+  const check = async bytes => (await fetch('/__check/m4a', { method: 'POST', body: bytes })).json();
+  const ref = await check(src);
+  ok(ref.boxes.includes('moof'), 'file mẫu phải là dạng DASH');
+  const std = await (await fetch('/__fixture/dash-remux.json')).json();   // cùng file, đóng gói lại bằng công cụ trên máy tính
+  ok(!std.error, std.error);
+  const n = S().tracks.length;
+  await w.importFiles([F.file(src, 'Bài từ YouTube.m4a', 'audio/mp4')]);
+  const t = S().tracks.find(x => x.title === 'Bài DASH thật');
+  try {
+    eq(S().tracks.length, n + 1, 'phải thêm được bài: ' + w.document.querySelector('#toast').textContent);
+    ok(t, 'giữ tên bài: ' + S().tracks.map(x => x.title));
+    eq(t.artist, 'Nghệ sĩ Thử');
+    near(t.duration, ref.duration, 0.05, 'thời lượng');
+    ok(w.document.querySelector('#toast').textContent.includes('đã tự chuyển 1 file'), 'thông báo: ' + w.document.querySelector('#toast').textContent);
+    const blob = await dbGet('blobs', t.id);
+    const out = await check(new Uint8Array(await blob.arrayBuffer()));
+    ok(!out.error, out.error);
+    ok(!out.boxes.includes('moof') && !out.boxes.includes('sidx'), 'vẫn còn dạng chia đoạn: ' + out.boxes);
+    eq(out.boxes.slice(0, 3).join(), 'ftyp,moov,mdat', 'moov phải ở đầu để phát ngay');
+    eq(out.codec, 'aac');
+    eq(out.packets, ref.packets, 'số gói âm thanh'); eq(out.bytes, ref.bytes, 'dữ liệu âm thanh phải giữ nguyên');
+    eq(out.samples, std.samples, 'số mẫu giải mã được (như bản đóng gói bằng công cụ trên máy tính)');
+    near(out.duration, ref.duration, 0.05);
+    eq(out.title, 'Bài DASH thật');
+    // trình duyệt đọc được file mới
+    const a = new w.Audio(w.URL.createObjectURL(blob));
+    const d = await new Promise(res => { a.onloadedmetadata = () => res(a.duration); a.onerror = () => res(-1); setTimeout(() => res(-2), 4000); });
+    if (d < 0) skip('trình duyệt chạy test không đọc được AAC');
+    near(d, ref.duration, 0.1, 'thời lượng trình duyệt đọc');
+    w.URL.revokeObjectURL(a.src);
+  } finally { if (t) { const p = w.deleteTrack(t.id); await confirmNext(); await p; } }
 });
 
 test('[app] file nhạc được lưu đủ và đúng loại trong IndexedDB', async () => {

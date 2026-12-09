@@ -66,7 +66,7 @@ music\ ──▶ them_nhac.bat ──▶ Supabase (riêng tư) ──▶ app
 
 Gửi link cho bạn bè là xong, **không cần tài khoản**:
 
-1. Mở link → **＋ Thêm nhạc của bạn** → chọn file MP3 / M4A trên máy
+1. Mở link → **＋ Thêm nhạc của bạn** → chọn file MP3 / M4A trên máy (file M4A tải từ YouTube cũng được: app tự chuyển định dạng, giữ nguyên chất lượng)
 2. Nghe như bình thường: playlist, bài đã thích, lời bài hát, thống kê đều có
 
 | | Khách | Chủ sở hữu (đăng nhập) |

@@ -178,6 +178,142 @@ async function readMP4(file) {
   return {};
 }
 
+/* M4A dạng DASH (tải từ YouTube / Google: âm thanh chia thành nhiều đoạn "moof" + "mdat") → M4A thường mà Safari trên
+   iPhone phát được. Chỉ sắp xếp lại: chép nguyên các gói âm thanh vào một khối "mdat", lập lại bảng mẫu (stts / stsc /
+   stsz / stco) trong "moov", giữ nguyên thông tin bài (udta). KHÔNG mã hóa lại nên chất lượng giữ nguyên.
+   Trả về Uint8Array, hoặc null nếu không phải dạng hỗ trợ (vd. nhiều luồng). */
+function defragMP4(u8) {
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const u64 = p => dv.getUint32(p) * 4294967296 + dv.getUint32(p + 4);
+  function boxes(s, e) {
+    const out = [];
+    for (let p = s; p + 8 <= e;) {
+      let size = dv.getUint32(p), hl = 8; const type = bstr(u8, p + 4, 4);
+      if (size === 1) { size = u64(p + 8); hl = 16; } else if (size === 0) size = e - p;
+      if (size < hl || p + size > e) throw new Error('khối MP4 hỏng: ' + type);
+      out.push({ type, s: p, cs: p + hl, e: p + size });
+      p += size;
+    }
+    return out;
+  }
+  const find = (list, type) => list.find(b => b.type === type);
+  const kids = b => boxes(b.cs, b.e);
+  const top = boxes(0, u8.length), moov = find(top, 'moov');
+  if (!moov) return null;
+  const mk = kids(moov), traks = mk.filter(b => b.type === 'trak');
+  if (traks.length !== 1) return null;
+  const trak = traks[0], tkhd = find(kids(trak), 'tkhd'), mdia = find(kids(trak), 'mdia');
+  const mdhd = mdia && find(kids(mdia), 'mdhd'), minf = mdia && find(kids(mdia), 'minf'), stbl = minf && find(kids(minf), 'stbl');
+  if (!tkhd || !mdhd || !stbl || !find(kids(stbl), 'stsd')) return null;
+  const trackId = dv.getUint32(tkhd.cs + (u8[tkhd.cs] === 1 ? 20 : 12));
+  const mvex = find(mk, 'mvex'), trex = mvex && kids(mvex).find(b => b.type === 'trex' && dv.getUint32(b.cs + 4) === trackId);
+  const defDur0 = trex ? dv.getUint32(trex.cs + 12) : 0, defSize0 = trex ? dv.getUint32(trex.cs + 16) : 0;
+
+  // Gom các gói âm thanh theo đúng thứ tự trong file.
+  const sizes = [], durs = [], pieces = [];
+  for (const moof of top.filter(b => b.type === 'moof')) {
+    for (const traf of kids(moof).filter(b => b.type === 'traf')) {
+      const tk = kids(traf), tfhd = find(tk, 'tfhd');
+      if (!tfhd) continue;
+      const tf = dv.getUint32(tfhd.cs) & 0xFFFFFF;
+      if (dv.getUint32(tfhd.cs + 4) !== trackId) continue;
+      let p = tfhd.cs + 8, base = moof.s, defDur = defDur0, defSize = defSize0;
+      if (tf & 1) { base = u64(p); p += 8; }
+      if (tf & 2) p += 4;
+      if (tf & 8) { defDur = dv.getUint32(p); p += 4; }
+      if (tf & 0x10) { defSize = dv.getUint32(p); p += 4; }
+      let ptr = base;
+      for (const trun of tk.filter(b => b.type === 'trun')) {
+        const rf = dv.getUint32(trun.cs) & 0xFFFFFF, n = dv.getUint32(trun.cs + 4);
+        let q = trun.cs + 8;
+        if (rf & 1) { ptr = base + dv.getInt32(q); q += 4; }
+        if (rf & 4) q += 4;
+        for (let i = 0; i < n; i++) {
+          let d = defDur, sz = defSize;
+          if (rf & 0x100) { d = dv.getUint32(q); q += 4; }
+          if (rf & 0x200) { sz = dv.getUint32(q); q += 4; }
+          if (rf & 0x400) q += 4;
+          if (rf & 0x800) q += 4;
+          if (q > trun.e || ptr + sz > u8.length) throw new Error('bảng mẫu hỏng');
+          sizes.push(sz); durs.push(d);
+          const last = pieces[pieces.length - 1];
+          if (last && last[1] === ptr) last[1] += sz; else pieces.push([ptr, ptr + sz]);
+          ptr += sz;
+        }
+      }
+    }
+  }
+  if (!sizes.length) return null;
+  const dataLen = pieces.reduce((a, [s, e]) => a + e - s, 0);
+
+  // Ghi khối MP4: phần đầu 8 byte (kích thước + tên) rồi nội dung.
+  const be = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+  const box = (type, ...parts) => {
+    const len = 8 + parts.reduce((a, x) => a + x.length, 0), o = new Uint8Array(len);
+    o.set(be(len)); for (let i = 0; i < 4; i++) o[4 + i] = type.charCodeAt(i);
+    let p = 8; for (const x of parts) { o.set(x, p); p += x.length; }
+    return o;
+  };
+  const words = arr => { const o = new Uint8Array(arr.length * 4); arr.forEach((n, i) => o.set(be(n), i * 4)); return o; };
+  const raw = b => u8.slice(b.s, b.e);
+  const setDur = (b, off0, off1, val) => {                // vá thời lượng (bản 0: 32 bit, bản 1: 64 bit)
+    const o = raw(b), d = new DataView(o.buffer), h = b.cs - b.s;
+    if (o[h] === 1) { d.setUint32(h + off1, Math.floor(val / 4294967296)); d.setUint32(h + off1 + 4, val >>> 0); }
+    else d.setUint32(h + off0, Math.min(val, 0xFFFFFFFF));
+    return o;
+  };
+  const mdts = dv.getUint32(mdhd.cs + (u8[mdhd.cs] === 1 ? 20 : 12)) || 1;
+  const mvhd = find(mk, 'mvhd'), mvts = (mvhd && dv.getUint32(mvhd.cs + (u8[mvhd.cs] === 1 ? 20 : 12))) || mdts;
+  const mediaDur = durs.reduce((a, x) => a + x, 0), movieDur = Math.round(mediaDur * mvts / mdts);
+
+  const stts = [];
+  for (const d of durs) { const l = stts[stts.length - 1]; if (l && l[1] === d) l[0]++; else stts.push([1, d]); }
+  const sampleTables = [
+    box('stts', words([0, stts.length, ...stts.flat()])),
+    box('stsc', words([0, 1, 1, sizes.length, 1])),        // cả bài là một đoạn liền
+    box('stsz', words([0, 0, sizes.length, ...sizes]))
+  ];
+  function rebuild(b) {
+    switch (b.type) {
+      case 'mvex': return null;                             // dấu hiệu của dạng chia đoạn
+      case 'mvhd': return setDur(b, 16, 24, movieDur);
+      case 'tkhd': return setDur(b, 20, 28, movieDur);
+      case 'mdhd': return setDur(b, 16, 24, mediaDur);
+      case 'elst': {                                        // đoạn có thời lượng 0 ("chưa biết") → cả bài
+        const o = raw(b), d = new DataView(o.buffer), h = b.cs - b.s, v1 = o[h] === 1, n = d.getUint32(h + 4);
+        for (let i = 0, p = h + 8; i < n; i++, p += v1 ? 20 : 12) {
+          if (v1 ? d.getUint32(p) === 0 && d.getUint32(p + 4) === 0 : d.getUint32(p) === 0) {
+            if (v1) { d.setUint32(p, Math.floor(movieDur / 4294967296)); d.setUint32(p + 4, movieDur >>> 0); } else d.setUint32(p, movieDur);
+          }
+        }
+        return o;
+      }
+      case 'stbl': {
+        const keep = kids(b).filter(k => !['stts', 'stsc', 'stsz', 'stz2', 'stco', 'co64', 'stss', 'sbgp', 'ctts'].includes(k.type)).map(raw);
+        return box('stbl', ...keep, ...sampleTables, box('stco', words([0, 1, 0])));
+      }
+      case 'moov': case 'trak': case 'mdia': case 'minf': case 'edts':
+        return box(b.type, ...kids(b).map(rebuild).filter(Boolean));
+      default: return raw(b);
+    }
+  }
+  const newMoov = rebuild(moov);
+  const ftyp = box('ftyp', new Uint8Array([77, 52, 65, 32]), words([0]), new Uint8Array([77, 52, 65, 32, 105, 115, 111, 109, 109, 112, 52, 50]));
+  const big = dataLen + 8 > 0xFFFFFFFF;
+  const mdatHead = big ? new Uint8Array([0, 0, 0, 1, 109, 100, 97, 116, ...words([Math.floor((dataLen + 16) / 4294967296), (dataLen + 16) >>> 0])])
+    : new Uint8Array([...be(dataLen + 8), 109, 100, 97, 116]);
+  const dataAt = ftyp.length + newMoov.length + mdatHead.length;
+  if (dataAt + dataLen > 0xFFFFFFFF) return null;          // quá 4 GB: không hỗ trợ
+  // vá vị trí dữ liệu trong stco (khối 20 byte ở cuối stbl)
+  const at = (() => { for (let i = newMoov.length - 20; i >= 0; i--) if (bstr(newMoov, i + 4, 4) === 'stco' && u32(newMoov, i) === 20) return i; return -1; })();
+  if (at < 0) return null;
+  new DataView(newMoov.buffer).setUint32(at + 16, dataAt);
+  const out = new Uint8Array(dataAt + dataLen);
+  out.set(ftyp); out.set(newMoov, ftyp.length); out.set(mdatHead, ftyp.length + newMoov.length);
+  let p = dataAt; for (const [s, e] of pieces) { out.set(u8.subarray(s, e), p); p += e - s; }
+  return out;
+}
+
 async function readTags(file) {
   const size = file.size;
   let t = {};

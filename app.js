@@ -374,16 +374,26 @@ async function saveTrack(t) { await dbPut('tracks', t); }
 async function importFiles(files) {
   files = Array.from(files);
   if (!files.length) return;
-  let added = 0, skipped = 0, failed = 0, dash = 0;
+  let added = 0, skipped = 0, failed = 0, dash = 0, remuxed = 0;
   const known = new Set(S.tracks.map(t => norm(t.title) + '|' + norm(t.artist) + '|' + t.size));
   for (let i = 0; i < files.length; i++) {
-    const f = files[i];
+    let f = files[i];
     toast(`Đang thêm ${i + 1}/${files.length}…`, 60000);
     let id = null;
     try {
       if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|wav|flac|aiff?|ogg|opus)$/i.test(f.name)) { skipped++; continue; }
-      const tag = await readTags(f); // chỉ đọc phần đầu file, không nạp cả file vào RAM
-      if (tag.fragmented) { dash++; continue; } // M4A dạng DASH: iPhone không phát được
+      let tag = await readTags(f); // chỉ đọc phần đầu file, không nạp cả file vào RAM
+      if (tag.fragmented) {
+        // M4A dạng DASH (tải từ YouTube / Google): iPhone không phát được → đóng gói lại thành M4A thường ngay trên máy
+        // (chép nguyên âm thanh, không mã hóa lại).
+        let out = null;
+        try { out = defragMP4(new Uint8Array(await f.arrayBuffer())); } catch (e) { console.warn('defrag', e); }
+        if (!out) { dash++; continue; }
+        f = new File([out], f.name.replace(/\.[^.]*$/, '') + '.m4a', { type: 'audio/mp4' });
+        tag = await readTags(f);
+        if (tag.fragmented) { dash++; continue; }
+        remuxed++;
+      }
       const key = norm(tag.title) + '|' + norm(tag.artist) + '|' + f.size;
       if (known.has(key)) { skipped++; continue; }
       let duration = tag.duration || 0;
@@ -408,8 +418,9 @@ async function importFiles(files) {
   let msg = `Đã thêm ${added} bài`;
   if (skipped) msg += `, bỏ qua ${skipped} (trùng hoặc không phải nhạc)`;
   if (failed) msg += `, lỗi ${failed}`;
-  if (dash) msg += `. ${dash} file M4A dạng DASH (tải từ YouTube/Google) iPhone không phát được: hãy thêm qua them_nhac.bat trên máy tính để tự chuyển định dạng`;
-  toast(msg, dash ? 7000 : 3500);
+  if (remuxed) msg += ` (đã tự chuyển ${remuxed} file M4A dạng DASH sang M4A thường)`;
+  if (dash) msg += `. ${dash} file M4A dạng DASH không chuyển được định dạng: hãy tải lại bài ở dạng MP3 hoặc M4A thường`;
+  toast(msg, dash || remuxed ? 6000 : 3500);
   if (added && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
 }

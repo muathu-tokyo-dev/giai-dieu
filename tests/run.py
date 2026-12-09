@@ -18,6 +18,59 @@ done = threading.Event()
 FAKE = None   # máy chủ Supabase giả cho test web (tests/fake_supabase.py)
 
 
+def make_dash_m4a():
+    """File M4A dạng DASH THẬT (như tải từ YouTube: sidx / moof / mdat lặp lại), 3 giây tiếng bíp 440 Hz, AAC.
+    Tạo lúc chạy test bằng PyAV (không đưa file âm thanh vào repo). Trả về None nếu chưa cài PyAV / numpy."""
+    try:
+        import io, math, av, numpy as np
+    except ImportError:
+        return None
+    buf = io.BytesIO()
+    with av.open(buf, 'w', format='mp4', options={'movflags': 'empty_moov+default_base_moof+dash+frag_keyframe',
+                                                     'frag_duration': '500000'}) as o:
+        o.metadata['title'] = 'Bài DASH thật'
+        o.metadata['artist'] = 'Nghệ sĩ Thử'
+        st = o.add_stream('aac', rate=44100, layout='stereo')
+        st.bit_rate = 64000
+        sr, n = 44100, 44100 * 3
+        x = (0.2 * np.sin(2 * math.pi * 440 * np.arange(n) / sr)).astype(np.float32)
+        data = np.stack([x, x])
+        for i in range(0, n, 1024):
+            fr = av.AudioFrame.from_ndarray(data[:, i:i + 1024].copy(), format='fltp', layout='stereo')
+            fr.sample_rate, fr.pts = sr, i
+            for pkt in st.encode(fr):
+                o.mux(pkt)
+        for pkt in st.encode(None):
+            o.mux(pkt)
+    return buf.getvalue()
+
+
+def check_m4a(data):
+    """Đọc file M4A bằng PyAV (ffmpeg): các khối ngoài cùng, thời lượng, số gói âm thanh, số mẫu giải mã được, thông tin bài."""
+    import io, struct, av
+    names, p = [], 0
+    while p + 8 <= len(data):
+        size, = struct.unpack('>I', data[p:p + 4])
+        if size == 1:
+            size, = struct.unpack('>Q', data[p + 8:p + 16])
+        names.append(data[p + 4:p + 8].decode('latin-1'))
+        if size < 8:
+            break
+        p += size
+    with av.open(io.BytesIO(data)) as c:
+        st = c.streams.audio[0]
+        pkts = [pk for pk in c.demux(st) if pk.size]
+        c.seek(0)
+        samples = sum(f.samples for f in c.decode(st))
+        return {'boxes': names, 'codec': st.codec_context.name, 'packets': len(pkts), 'samples': samples,
+                'bytes': sum(pk.size for pk in pkts),
+                'duration': float(st.duration * st.time_base) if st.duration else c.duration / 1e6,
+                'title': c.metadata.get('title', ''), 'artist': c.metadata.get('artist', '')}
+
+
+DASH_M4A = []
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
                       '.js': 'text/javascript', '.json': 'application/json', '.html': 'text/html'}
@@ -48,9 +101,45 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
             return
+        if self.path == '/__fixture/dash-remux.json':  # chuẩn để so: chính file mẫu, đóng gói lại bằng tools/gan_anh_bia.py
+            try:
+                import tempfile
+                sys.path.insert(0, os.path.join(ROOT, 'tools'))
+                from gan_anh_bia import remux_m4a
+                if not DASH_M4A:
+                    DASH_M4A.append(make_dash_m4a())
+                with tempfile.TemporaryDirectory() as tmp:
+                    a, b = os.path.join(tmp, 'a.m4a'), os.path.join(tmp, 'b.m4a')
+                    open(a, 'wb').write(DASH_M4A[0])
+                    remux_m4a(a, b)
+                    res = check_m4a(open(b, 'rb').read())
+            except Exception as e:
+                res = {'error': f'{type(e).__name__}: {e}'}
+            data = json.dumps(res, ensure_ascii=False).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
+        if self.path == '/__fixture/dash.m4a':
+            if not DASH_M4A:
+                DASH_M4A.append(make_dash_m4a())
+            if not DASH_M4A[0]:
+                self.send_error(404, 'chưa cài PyAV'); return
+            self.send_response(200); self.send_header('Content-Type', 'audio/mp4')
+            self.send_header('Content-Length', str(len(DASH_M4A[0]))); self.end_headers(); self.wfile.write(DASH_M4A[0])
+            return
         super().do_GET()
 
     def do_POST(self):
+        if self.path == '/__check/m4a':                 # kiểm tra file app tạo ra bằng ffmpeg (PyAV)
+            body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+            try:
+                res = check_m4a(body)
+            except Exception as e:
+                res = {'error': f'{type(e).__name__}: {e}'}
+            data = json.dumps(res, ensure_ascii=False).encode()
+            self.send_response(200); self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+            return
         if self.path != '/__result':
             self.send_error(404); return
         body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
