@@ -348,6 +348,93 @@ test('[app] máy tính: thu gọn thanh bên, nút Trang chủ cuộn mượt l�
   await until(() => w.innerWidth < 400);
 });
 
+test('[app] hàng cuộn ngang: nút ‹ › khi rê chuột, ẩn ‹ ở đầu hàng và › ở cuối hàng', async () => {
+  frame.style.width = '1100px';
+  try {
+    await until(() => w.innerWidth >= 1000);
+    w.setTab('home');
+    const v = view();
+    v.insertAdjacentHTML('beforeend', '<h2>Thử</h2><div class="hscroll" id="hsTest">' + '<button class="card"><div class="cover md"></div><div class="t">x</div></button>'.repeat(20) + '</div>');
+    w.hydrateArt(v);
+    const row = v.querySelector('#hsTest'), wrap = row.parentNode;
+    ok(wrap.classList.contains('hwrap'), 'chưa bọc hàng');
+    const l = wrap.querySelector('.hnav.l'), r = wrap.querySelector('.hnav.r');
+    ok(l && r, 'thiếu nút mũi tên');
+    ok(l.classList.contains('off') && !r.classList.contains('off'), 'đầu hàng: chỉ hiện ›');
+    eq(getComputedStyle(row).scrollbarWidth, 'none', 'phải ẩn thanh cuộn');
+    row.style.scrollBehavior = 'auto';
+    row.scrollLeft = 300; row.dispatchEvent(new Event('scroll'));
+    ok(!l.classList.contains('off') && !r.classList.contains('off'), 'giữa hàng: hiện cả hai');
+    row.scrollLeft = row.scrollWidth; row.dispatchEvent(new Event('scroll'));
+    ok(!l.classList.contains('off') && r.classList.contains('off'), 'cuối hàng: chỉ hiện ‹');
+    w.hydrateArt(v);
+    eq(v.querySelectorAll('#hsTest').length, 1); eq(wrap.querySelectorAll('.hnav').length, 2, 'vẽ lại không được bọc 2 lần');
+    wrap.remove();
+  } finally { frame.style.width = '390px'; w.render(); }
+  await until(() => w.innerWidth < 400);
+});
+
+test('[app] thanh Đang phát bên phải: hiện khi chọn bài, thu gọn thành dải hẹp, mở lại; lời bài hát đã lưu hiện ngay', async () => {
+  const t = S().tracks[0];
+  w.eval('localStorage.removeItem("gd_npmin"); localStorage.removeItem("gd_npLyr")'); w.setNpMin(false);
+  await w.eval('dbPut')('lyrics', { found: true, at: Date.now(), synced: '[00:00.00]Dòng một\n[00:01.00]Dòng hai', plain: '', instrumental: false }, t.id);
+  frame.style.width = '1300px';
+  try {
+    await until(() => w.innerWidth >= 1250);
+    w.startQueue([t.id], 0, { from: 'test' });
+    const app = w.document.querySelector('#app'), np = w.document.querySelector('#np');
+    ok(app.classList.contains('hasnp'), 'chọn bài phải mở thanh Đang phát');
+    await until(() => np.getBoundingClientRect().width > 250, 2000, 'thanh chưa trượt ra');
+    eq(w.document.querySelector('#npTitle').textContent, t.title);
+    eq(w.document.querySelector('#npArtist').textContent, t.artist);
+    await until(() => w.document.querySelector('#npLyr .ln'), 3000, 'lời đã lưu trên máy phải hiện ngay');
+    ok(w.document.querySelector('#npLyr').textContent.includes('Dòng hai'));
+    ok(getComputedStyle(w.document.querySelector('.np-lyr')).backgroundColor !== 'rgba(0, 0, 0, 0)', 'ô lời phải có màu nền');
+    const like = w.document.querySelector('#npLike'), was = !!t.liked;
+    like.click(); await until(() => !!S().byId.get(t.id).liked !== was, 2000, 'nút tim chưa đổi bài đã thích');
+    like.click(); await until(() => !!S().byId.get(t.id).liked === was);
+    w.document.querySelector('#npHide').click();
+    ok(app.classList.contains('npmin'), 'nút thu gọn');
+    await until(() => np.getBoundingClientRect().width < 60, 2000, 'chưa thu gọn: ' + np.getBoundingClientRect().width);
+    const strip = w.document.querySelector('#npStrip');
+    ok(getComputedStyle(strip).display !== 'none', 'thu gọn phải còn dải hẹp');
+    eq(w.localStorage.getItem('gd_npmin'), '1');
+    strip.click();
+    await until(() => np.getBoundingClientRect().width > 250, 2000, 'bấm dải hẹp phải mở lại');
+    // bài chưa có lời trên máy: chưa gửi gì tới LRCLIB, chỉ hiện nút "Hiện lời bài hát"
+    const t2 = S().tracks.find(x => x.id !== t.id);
+    await w.eval('dbDel')('lyrics', t2.id).catch(() => {});
+    w.startQueue([t2.id], 0, { from: 'test' });
+    await until(() => w.document.querySelector('#npLyr [data-lyr="enable"]'), 3000, 'thiếu nút Hiện lời bài hát');
+  } finally { await wait(500); w.eval('audio').pause(); frame.style.width = '390px'; }
+  await until(() => w.innerWidth < 400);
+  eq(getComputedStyle(w.document.querySelector('#np')).display, 'none', 'điện thoại: không có thanh Đang phát');
+});
+
+test('[app] hồ sơ: biểu đồ thời gian nghe theo tuần / tháng / năm, có bảng số liệu', async () => {
+  const log = {}, d = new Date();
+  for (let i = 0; i < 60; i++) log[w.eval('ymd')(new Date(d.getFullYear(), d.getMonth(), d.getDate() - i))] = 600 + i * 30;
+  w.eval('Listen').log = log;
+  w.go({ v: 'profile' });
+  try {
+  const box = view().querySelector('.lchart');
+  ok(box, 'thiếu biểu đồ');
+  ok(!view().textContent.includes('Bạn đã nghe khoảng'), 'bỏ dòng chữ cũ');
+  const cv = box.querySelector('canvas');
+  ok(cv.width > 0 && cv.getAttribute('aria-label').includes('tổng'), 'biểu đồ chưa vẽ');
+  eq(box.querySelectorAll('tbody tr').length, 7, 'tuần: 7 ngày');
+  view().querySelector('[data-lr="month"]').click();
+  eq(view().querySelectorAll('.lchart tbody tr').length, 30, 'tháng: 30 ngày');
+  view().querySelector('[data-lr="year"]').click();
+  eq(view().querySelectorAll('.lchart tbody tr').length, 12, 'năm: 12 tháng');
+  ok(view().querySelector('[data-lr="year"]').classList.contains('on'));
+  const c2 = view().querySelector('.lc-plot canvas'), r = c2.getBoundingClientRect();
+  c2.dispatchEvent(new w.PointerEvent('pointermove', { clientX: r.right - 12, clientY: r.top + 50, pointerType: 'mouse', bubbles: true }));
+  const tip = view().querySelector('.lc-tip');
+  ok(tip.classList.contains('on') && tip.textContent.includes('Tháng ' + (d.getMonth() + 1)), 'rê chuột phải hiện số của tháng này: ' + tip.textContent);
+  } finally { w.eval('LC').range = 'week'; w.setTab('home'); }
+});
+
 test('[app] cập nhật app: index.html luôn đi cùng đúng phiên bản app.js / style.css; màn hình chờ tự ẩn kể cả khi app lỗi', async () => {
   const html = await (await fetch('../index.html')).text(), sw = await (await fetch('../sw.js')).text();
   const ver = (sw.match(/const VERSION = (\d+);/) || [])[1];

@@ -1,6 +1,6 @@
 // Lưu giao diện app vào bộ nhớ đệm để mở được khi không có mạng.
 // Khi sửa code: tăng VERSION ở đây VÀ số ?v=… trong index.html (test báo nếu lệch) để máy tải bản mới.
-const VERSION = 15;
+const VERSION = 16;
 const CACHE = 'giaidieu-v' + VERSION;
 const ASSETS = ['./', 'index.html', ...['style.css', 'lib.js', 'cloud.js', 'app.js'].map(f => `${f}?v=${VERSION}`), 'manifest.json', 'supabase/config.json',
   'icons/logo.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',

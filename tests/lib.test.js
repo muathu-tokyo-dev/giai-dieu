@@ -239,3 +239,22 @@ test('greetings / typeStep: gõ hết câu, giữ, xóa rồi sang thứ tiếng
   eq(hold.text, 'おは'); ok(hold.wait >= 2000, 'gõ xong phải dừng lại cho đọc');
   eq(typeStep([['x', '😀b']], { i: 0, n: 0, del: false }).text, '😀', 'đếm theo ký tự thật');
 });
+
+test('listenSeries / fmtListen / niceAxis: thời gian nghe theo tuần, tháng, năm', () => {
+  const now = new Date(2026, 11, 9, 15);                   // thứ Tư 9/12/2026
+  const log = { '2026-12-09': 600, '2026-12-03': 3600, '2026-12-02': 120, '2026-11-15': 7200, '2026-01-20': 60, '2025-12-31': 999, '2026-12-08': -5 };
+  const w = listenSeries(log, 'week', now);
+  eq(w.length, 7); eq(w[6].key, '2026-12-09'); eq(w[6].label, 'T4'); eq(w[6].full, 'Thứ Tư, 9/12'); eq(w[6].secs, 600);
+  eq(w[0].key, '2026-12-03'); eq(w[0].secs, 3600); eq(w[5].secs, 0, 'số âm coi như 0');
+  const m = listenSeries(log, 'month', now);
+  eq(m.length, 30); eq(m[0].key, '2026-11-10'); eq(m.find(x => x.key === '2026-11-15').secs, 7200); eq(m[29].label, '9/12');
+  const y = listenSeries(log, 'year', now);
+  eq(y.length, 12); eq(y[0].key, '2026-01'); eq(y[11].key, '2026-12'); eq(y[11].label, 'T12');
+  eq(y[11].secs, 600 + 3600 + 120, 'cộng cả tháng'); eq(y[10].secs, 7200); eq(y[0].secs, 60, 'không lẫn năm trước');
+  eq(listenSeries({}, 'week', new Date(2026, 2, 1))[0].key, '2026-02-23', 'qua tháng');
+  eq(fmtListen(0), '0 phút'); eq(fmtListen(20), 'dưới 1 phút'); eq(fmtListen(600), '10 phút');
+  eq(fmtListen(3600), '1 giờ'); eq(fmtListen(3900), '1 giờ 5 phút');
+  const a = niceAxis(25 * 60); eq(a.unit, 'phút'); ok(a.top * 60 >= 25 * 60 && a.top <= 40, 'trục phút: ' + JSON.stringify(a));
+  const b = niceAxis(5.5 * 3600); eq(b.unit, 'giờ'); ok(b.top >= 5.5 && b.top <= 8, 'trục giờ: ' + JSON.stringify(b));
+  ok(niceAxis(0).top > 0, 'không có dữ liệu vẫn có trục');
+});

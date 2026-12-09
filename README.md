@@ -32,7 +32,9 @@ Web app (PWA) cho iPhone, Android, máy tính · nhạc đồng bộ qua kho ri�
 | 🌈 **Playlist tự động** | Chill · Động lực · Chạy bộ · Chơi game · Tập trung · Tiệc tùng · Đêm khuya, Mix hằng ngày, Gợi ý hôm nay, Radio |
 | 🎤 **Lời bài hát** | Chạy theo nhạc, chạm một dòng để tua tới đó |
 | 💜 **Đồng bộ** | Playlist, bài đã thích, ảnh bìa, hồ sơ giữa điện thoại và máy tính |
-| 🖥️ **Máy tính / tablet** | Sidebar, ô tìm kiếm trên cùng (phím `/`), thanh phát có âm lượng, phím cách để phát / dừng |
+| 🖥️ **Máy tính / tablet** | Sidebar thu gọn được, ô tìm kiếm trên cùng (phím `/`), thanh phát có âm lượng, phím cách để phát / dừng |
+| 🎶 **Thanh Đang phát** | Màn hình rộng: ảnh bìa + lời bài hát bên phải, thu gọn thành một dải hẹp |
+| 📊 **Thống kê** | Biểu đồ thời gian nghe theo tuần / tháng / năm trong Hồ sơ |
 | 🔈 **Loa / tai nghe** | AirPlay và Bluetooth ngay trong app (Safari) |
 | 🎨 **Đẹp** | Màu theo ảnh bìa, ảnh bìa playlist vẽ theo chủ đề, chấm sáng theo chuột |
 

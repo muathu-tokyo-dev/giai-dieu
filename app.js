@@ -58,6 +58,7 @@ const IC = {
   drag: ['s', '<path d="M4 9h16M4 15h16"/>'],
   check: ['s', '<path d="M5 12.5l4.5 4.5L19 7.5"/>'],
   minus: ['s', '<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'],
+  fwd: ['s', '<path d="M9 18l6-6-6-6"/>'],
   panel: ['s', '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9.5 4v16M6 8.5h1M6 11.5h1"/>'],
   cast: ['s', '<path d="M6 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2"/><path d="M12 14.5l5 6.5H7z"/>'],
   expand: ['s', '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'],
@@ -241,7 +242,36 @@ const artIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => 
 }), { rootMargin: '400px' }) : null;
 function hydrateArt(root) {
   root.querySelectorAll('[data-art]').forEach(el => artIO ? artIO.observe(el) : fillArt(el));
+  hscrollNav(root);
 }
+/* Hàng cuộn ngang (playlist, nghệ sĩ, bài hát): máy có chuột thì ẩn thanh cuộn, rê chuột vào hiện nút ‹ › để trượt;
+   đang ở đầu hàng thì ẩn ‹, ở cuối hàng thì ẩn ›. (Hàm này chạy mỗi khi nội dung được vẽ, cùng lúc với nạp ảnh.) */
+function hscrollNav(root) {
+  root.querySelectorAll('.hscroll').forEach(row => {
+    if (row.parentNode.classList.contains('hwrap')) { hnavUpdate(row); return; }
+    const wrap = document.createElement('div'); wrap.className = 'hwrap';
+    row.before(wrap); wrap.append(row);
+    for (const [cls, label, icon, dir] of [['l', 'Cuộn sang trái', 'back', -1], ['r', 'Cuộn sang phải', 'fwd', 1]]) {
+      const b = document.createElement('button');
+      b.className = 'hnav ' + cls; b.setAttribute('aria-label', label); b.innerHTML = ic(icon);
+      b.addEventListener('click', e => { e.stopPropagation(); row.scrollBy({ left: dir * Math.max(200, row.clientWidth * 0.8), behavior: 'smooth' }); });
+      wrap.append(b);
+    }
+    row.addEventListener('scroll', () => hnavUpdate(row), { passive: true });
+    if (hnavRO) hnavRO.observe(row);                       // khung đổi cỡ (thanh bên trượt ra / thu gọn, đổi cửa sổ)
+    hnavUpdate(row);
+  });
+}
+function hnavUpdate(row) {
+  const wrap = row.parentNode; if (!wrap || !wrap.classList.contains('hwrap')) return;
+  const max = row.scrollWidth - row.clientWidth;
+  wrap.querySelector('.hnav.l').classList.toggle('off', row.scrollLeft <= 2);
+  wrap.querySelector('.hnav.r').classList.toggle('off', row.scrollLeft >= max - 2);
+  const c = row.querySelector('.cover, .stc');
+  if (c && c.offsetHeight) wrap.style.setProperty('--ch', c.offsetHeight + 4 + 'px');   // nút nằm giữa ảnh, không giữa cả thẻ
+}
+const hnavRO = window.ResizeObserver ? new ResizeObserver(es => es.forEach(e => hnavUpdate(e.target))) : null;
+if (!hnavRO) addEventListener('resize', () => document.querySelectorAll('#view .hscroll').forEach(hnavUpdate));
 /* Mọi ảnh nằm trong kho "art" của IndexedDB, theo khóa:
      <mã bài>          ảnh bìa bài hát
      ar:<nghệ sĩ>      ảnh nghệ sĩ đồng bộ từ Supabase (tools/tai_len.py tìm trên Deezer)
@@ -292,11 +322,12 @@ function tintPlayer(t) {
   if (document.hidden) { lastColorId = null; return; }
   lastColorId = t.id;
   const g = GRADS[hash(t.album || t.title) % GRADS.length];      // trong lúc chờ (hoặc bài không có ảnh): màu theo tên
-  player.style.setProperty('--pc', g[0] + '66'); $('#mini').style.removeProperty('--mc');
+  player.style.setProperty('--pc', g[0] + '66'); $('#mini').style.removeProperty('--mc'); $('#np').style.setProperty('--npc', g[0]);
   coverColor(t.id).then(rgb => {
     if (!rgb || cur() !== t || lastColorId !== t.id) return;
     player.style.setProperty('--pc', uiColor(rgb, 0.36));
     $('#mini').style.setProperty('--mc', uiColor(rgb, 0.22));
+    $('#np').style.setProperty('--npc', uiColor(rgb, 0.36));
   });
 }
 // Ảnh tiêu biểu cho đầu trang: ảnh tự chọn, ảnh nghệ sĩ, hoặc ảnh bìa đầu tiên.
@@ -1063,6 +1094,8 @@ let lastSave = 0;
 audio.addEventListener('timeupdate', () => {
   checkSleep();
   updateProgress();
+  countListen();
+  if (npVisible()) syncLyrics();
   if (Date.now() - lastSave > 5000) { lastSave = Date.now(); saveState(); }
 });
 audio.addEventListener('error', async () => {
@@ -1229,6 +1262,7 @@ function updateProgress() {
 function updatePlayerUI() {
   const t = cur();
   $('#mini').classList.toggle('hidden', !t);
+  $('#app').classList.toggle('hasnp', !!t);
   if (!t) { closePlayer(); return; }
   const playing = !audio.paused && audio.src !== silentUrl;
   $('#miniArt').outerHTML = coverHTML(t, 'sm').replace('class="cover', 'id="miniArt" class="cover');
@@ -1236,6 +1270,15 @@ function updatePlayerUI() {
   $('#miniPlay').innerHTML = ic(playing ? 'pause' : 'play');
   $('#miniLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#miniLike').classList.toggle('on', !!t.liked);
   $('#plArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="plArt" class="cover');
+  if (npShown !== t.id) {                                   // thanh Đang phát: chỉ vẽ lại ảnh khi đổi bài
+    npShown = t.id;
+    $('#npArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="npArt" class="cover');
+    $('#npPeekArt').outerHTML = coverHTML(t, 'sm').replace('class="cover', 'id="npPeekArt" class="cover');
+    ['#npArt', '#npPeekArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
+  }
+  $('#npTitle').textContent = $('#npPeekT').textContent = t.title; $('#npArtist').textContent = t.artist;
+  $('#npLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#npLike').classList.toggle('on', !!t.liked);
+  $('#npLike').setAttribute('aria-label', t.liked ? 'Bỏ thích' : 'Thích (thêm vào Bài hát đã thích)');
   ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
   $('#plTitle').textContent = t.title; $('#plArtist').textContent = t.artist;
   $('#plFrom').textContent = playingAuto() ? 'Tự động phát · bài tương tự' : S.from || t.album || 'Thư viện';
@@ -1248,9 +1291,26 @@ function updatePlayerUI() {
   updateProgress();
   document.querySelectorAll('.row[data-id]').forEach(r => { const el = r.querySelector('.t'); if (el) el.classList.toggle('on', r.dataset.id === t.id); });
   // Chỉ tìm lời khi trình phát đang mở (đóng trình phát thì không gửi gì tới LRCLIB khi chuyển bài).
-  if (Lyrics.open && Lyrics.id !== t.id && player.classList.contains('open')) showLyrics();
+  ensureLyrics();
 }
 const player = $('#player');
+/* ---------------- thanh "Đang phát" bên phải (máy tính, cửa sổ rộng từ 1100px) ----------------
+   Chọn bài là thanh trượt ra từ bên phải: ảnh bìa (tối, rê chuột thì sáng lên và hiện nút thu gọn), tên bài, nút thích,
+   và ô lời bài hát mang màu của ảnh bìa. Thu gọn thì còn một dải hẹp có mũi tên; bấm vào để mở lại. Nhớ lựa chọn. */
+let npShown = null;
+const npWide = () => matchMedia('(min-width: 1100px)').matches;
+const npVisible = () => npWide() && !!cur() && !$('#app').classList.contains('npmin');
+function setNpMin(on) {
+  $('#app').classList.toggle('npmin', on);
+  try { localStorage.setItem('gd_npmin', on ? '1' : ''); } catch (e) {}
+  if (!on) { ensureLyrics(); setTimeout(() => syncLyrics(true), 280); }
+}
+$('#npHide').onclick = () => setNpMin(true);
+$('#npStrip').onclick = () => setNpMin(false);
+$('#npLike').onclick = () => cur() && toggleLike(cur().id);
+$('#npLyrFull').onclick = () => { if (!cur()) return; openPlayer(); if (!Lyrics.open) toggleLyrics(true); };
+$('#app').classList.toggle('npmin', localStorage.getItem('gd_npmin') === '1');
+addEventListener('resize', () => { if (npVisible()) ensureLyrics(); });
 function openPlayer() {
   if (!cur()) return; player.classList.add('open'); player.setAttribute('aria-hidden', 'false');
   if (Lyrics.open) { if (Lyrics.id !== cur().id) showLyrics(); else syncLyrics(true); lyricsLoop(); }
@@ -1462,10 +1522,11 @@ async function findLyrics(t) {
   }
   return null;
 }
-async function getLyrics(t, force) {
+async function getLyrics(t, force, cacheOnly) {
   if (!force) {
     const c = await dbGet('lyrics', t.id);
     if (c && (c.found || Date.now() - c.at < 3 * 86400000)) return c;
+    if (cacheOnly) return null;
   }
   const b = await findLyrics(t);
   const str = v => typeof v === 'string' ? v.slice(0, LYR_MAX) : '';
@@ -1477,42 +1538,61 @@ async function getLyrics(t, force) {
 function toggleLyrics(on = !Lyrics.open) {
   Lyrics.open = on;
   player.classList.toggle('lyr', on); $('#bLyr').classList.toggle('on', on);
-  if (on) { showLyrics(); lyricsLoop(); }
+  if (on) { if (Lyrics.id !== (cur() || {}).id || !Lyrics.html) showLyrics(); else syncLyrics(true); lyricsLoop(); }
 }
-async function showLyrics(force) {
-  const t = cur(), box = $('#lyr');
+/* Lời hiện ở 2 nơi: trình phát to (#lyr) và thanh Đang phát bên phải trên máy tính (#npLyr). Thanh bên phải chỉ tự tìm lời
+   trên LRCLIB sau khi bạn bấm "Hiện lời bài hát" một lần (gd_npLyr); trước đó chỉ hiện lời đã lưu trên máy. */
+const lyrBoxes = () => [$('#lyr'), $('#npLyr')];
+const npLyrOn = () => localStorage.getItem('gd_npLyr') === '1';
+const lyrShown = box => box.id === 'lyr' ? Lyrics.open && player.classList.contains('open') : npVisible();
+async function showLyrics(force, { cacheOnly = false } = {}) {
+  const t = cur();
   if (!t) return;
-  Lyrics.id = t.id; Lyrics.lines = null; Lyrics.idx = -1; Lyrics.holdUntil = 0;
+  Lyrics.id = t.id; Lyrics.lines = null; Lyrics.idx = -1; Lyrics.holdUntil = 0; Lyrics.html = '';
   const msg = (m, retry) => `<div class="lmsg"><p>${esc(m)}</p>${retry ? `<button class="btn" data-lyr="retry">${ic('sync')} Tìm lại</button>` : ''}</div>`;
-  box.innerHTML = msg('Đang tìm lời bài hát…'); box.scrollTop = 0;
+  const put = (h, keep) => { if (Lyrics.id !== t.id) return; if (keep) Lyrics.html = h; lyrBoxes().forEach(b => { b.innerHTML = h; b.scrollTop = 0; }); };
+  put(msg(cacheOnly ? '' : 'Đang tìm lời bài hát…'));
   let rec;
-  try { rec = await getLyrics(t, force); }
-  catch (e) { if (Lyrics.id === t.id) box.innerHTML = msg(`Không tải được lời bài hát (${e.message}). Lần đầu xem lời cần có mạng.`, true); return; }
+  try { rec = await getLyrics(t, force, cacheOnly); }
+  catch (e) { put(msg(`Không tải được lời bài hát (${e.message}). Lần đầu xem lời cần có mạng.`, true)); return; }
   if (Lyrics.id !== t.id) return;                          // đã chuyển bài
+  if (!rec) {                                              // thanh bên phải, chưa bật tự tìm lời, máy chưa lưu lời bài này
+    put(`<div class="lmsg"><button class="btn" data-lyr="enable">${ic('lyrics')} Hiện lời bài hát</button>
+      <small>Lời được tìm trên LRCLIB, chỉ gửi đi tên bài và nghệ sĩ.</small></div>`);
+    Lyrics.id = null; return;
+  }
   const lines = rec.synced ? parseLRC(rec.synced) : [];
   const src = '<p class="lsrc">Lời bài hát: LRCLIB</p>';
   if (lines.length) {
     Lyrics.lines = lines;
-    box.innerHTML = lines.map((x, i) => `<p class="ln" data-li="${i}">${esc(x.l) || '♪'}</p>`).join('') + src;
+    put(lines.map((x, i) => `<p class="ln" data-li="${i}">${esc(x.l) || '♪'}</p>`).join('') + src, true);
     syncLyrics(true);
   } else if (rec.plain) {
-    box.innerHTML = '<p class="lnote">Lời chưa có mốc thời gian</p>' +
-      rec.plain.split(/\r?\n/).map(l => `<p class="ln plain">${esc(l.trim()) || '&nbsp;'}</p>`).join('') + src;
-  } else box.innerHTML = msg(rec.instrumental ? 'Bài này là nhạc không lời.' : 'Chưa tìm thấy lời cho bài này.', !rec.instrumental);
+    put('<p class="lnote">Lời chưa có mốc thời gian</p>' +
+      rec.plain.split(/\r?\n/).map(l => `<p class="ln plain">${esc(l.trim()) || '&nbsp;'}</p>`).join('') + src, true);
+  } else put(msg(rec.instrumental ? 'Bài này là nhạc không lời.' : 'Chưa tìm thấy lời cho bài này.', !rec.instrumental), true);
+}
+// Cần lời của bài đang phát ở đâu đó (trình phát to đang mở phần lời, hoặc thanh bên phải đang hiện) mà chưa có: tìm.
+function ensureLyrics() {
+  const t = cur(); if (!t || Lyrics.id === t.id) return;
+  if (Lyrics.open && player.classList.contains('open')) showLyrics();
+  else if (npVisible()) showLyrics(false, { cacheOnly: !npLyrOn() });
 }
 // Tô sáng dòng đang hát và cuộn tới đó (trừ khi bạn vừa tự cuộn xem lời).
 function syncLyrics(jump) {
   const t = cur();
-  if (!Lyrics.open || !Lyrics.lines || !t || Lyrics.id !== t.id) return;
+  if (!Lyrics.lines || !t || Lyrics.id !== t.id) return;
   const real = !S.needsLoad && audio.src !== silentUrl && !!audio.getAttribute('src');
   const i = lyricIndex(Lyrics.lines, real ? audio.currentTime : S.pendingPos);
   if (i === Lyrics.idx && !jump) return;
-  const box = $('#lyr'), prevI = Lyrics.idx;
+  const prevI = Lyrics.idx;
   Lyrics.idx = i;
-  box.querySelectorAll('.ln').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
-  if (!jump && (Date.now() < Lyrics.holdUntil || !player.classList.contains('open'))) return;
-  const el = box.querySelector(`.ln[data-li="${Math.max(0, i)}"]`);
-  if (el) box.scrollTo({ top: Math.max(0, el.offsetTop - box.clientHeight * 0.33), behavior: jump || Math.abs(i - prevI) > 3 ? 'auto' : 'smooth' });
+  for (const box of lyrBoxes()) {
+    box.querySelectorAll('.ln').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
+    if (!lyrShown(box) || (!jump && Date.now() < Lyrics.holdUntil)) continue;
+    const el = box.querySelector(`.ln[data-li="${Math.max(0, i)}"]`);
+    if (el) box.scrollTo({ top: Math.max(0, el.offsetTop - box.clientHeight * 0.33), behavior: jump || Math.abs(i - prevI) > 3 ? 'auto' : 'smooth' });
+  }
 }
 function lyricsLoop() {
   if (Lyrics.raf) return;
@@ -1522,13 +1602,13 @@ function lyricsLoop() {
   };
   Lyrics.raf = requestAnimationFrame(step);
 }
-(() => {
-  const box = $('#lyr');
+lyrBoxes().forEach(box => {
   const hold = () => { Lyrics.holdUntil = Date.now() + 3500; };
   box.addEventListener('wheel', hold, { passive: true });
   box.addEventListener('touchmove', hold, { passive: true });
   box.addEventListener('click', e => {
     if (e.target.closest('[data-lyr="retry"]')) { showLyrics(true); return; }
+    if (e.target.closest('[data-lyr="enable"]')) { localStorage.setItem('gd_npLyr', '1'); showLyrics(); return; }
     const ln = e.target.closest('.ln[data-li]');
     if (!ln || !Lyrics.lines) return;
     const t = Lyrics.lines[+ln.dataset.li].t;               // chạm một dòng: tua tới dòng đó
@@ -1537,7 +1617,38 @@ function lyricsLoop() {
     audio.currentTime = t; if (audio.paused) audio.play().catch(() => {});
     syncLyrics(true);
   });
-})();
+});
+
+/* ---------------- thời gian nghe theo ngày (biểu đồ ở Hồ sơ) ----------------
+   Cộng dồn số giây nhạc thật sự phát (không tính lúc tua, tạm dừng) vào từng ngày, lưu trên máy (gd_listen).
+   Lần đầu có tính năng này: ước tính các ngày trước từ lần nghe gần nhất của mỗi bài (gd_listen_from = ngày bắt đầu ghi). */
+const Listen = { log: {}, last: null, dirty: 0 };
+try { Listen.log = JSON.parse(localStorage.getItem('gd_listen') || '{}') || {}; } catch (e) { Listen.log = {}; }
+function saveListen() {
+  const cut = ymd(new Date(Date.now() - 800 * DAY));
+  for (const k of Object.keys(Listen.log)) if (k < cut || !(Listen.log[k] > 0)) delete Listen.log[k];
+  try { localStorage.setItem('gd_listen', JSON.stringify(Listen.log)); } catch (e) {}
+  Listen.dirty = 0;
+}
+function countListen() {
+  const ct = audio.currentTime;
+  if (!audio.paused && audio.src !== silentUrl && !S.needsLoad && Listen.last != null) {
+    const d = ct - Listen.last;
+    if (d > 0 && d < 2.5) { const k = ymd(new Date()); Listen.log[k] = (Listen.log[k] || 0) + d; if ((Listen.dirty += d) > 20) saveListen(); }
+  }
+  Listen.last = ct;
+}
+['seeking', 'pause', 'emptied', 'loadstart'].forEach(ev => audio.addEventListener(ev, () => { Listen.last = null; }));
+addEventListener('pagehide', () => { if (Listen.dirty) saveListen(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && Listen.dirty) saveListen(); });
+function backfillListen() {
+  if (localStorage.getItem('gd_listen_from')) return;
+  for (const t of S.tracks) if (t.lastPlayed && t.duration) {
+    const k = ymd(new Date(t.lastPlayed)); Listen.log[k] = (Listen.log[k] || 0) + Math.min(t.duration, 3600);
+  }
+  try { localStorage.setItem('gd_listen_from', ymd(new Date())); } catch (e) {}
+  saveListen();
+}
 
 /* ---------------- lưu / khôi phục trạng thái ---------------- */
 function saveState() {
@@ -2431,7 +2542,6 @@ async function removeFromPlaylist(p, ids) {
 
 function vProfile() {
   const plays = S.tracks.reduce((a, t) => a + (t.playCount || 0), 0);
-  const secs = S.tracks.reduce((a, t) => a + (t.playCount || 0) * (t.duration || 0), 0);
   const fav = artistsList().filter(a => a.key !== akey(UNKNOWN_ARTIST))
     .map(a => ({ ...a, plays: a.ids.reduce((n, id) => n + (S.byId.get(id).playCount || 0), 0) }))
     .filter(a => a.plays).sort((a, b) => b.plays - a.plays).slice(0, 6);
@@ -2441,7 +2551,7 @@ function vProfile() {
     <h1>${esc(displayName())}</h1><div class="muted">${email ? esc(email) : 'Chưa đăng nhập · hồ sơ chỉ lưu trên máy này'}</div></div>
     <div class="stats"><div><b>${S.tracks.length}</b><small>bài hát</small></div><div><b>${S.playlists.length}</b><small>playlist</small></div>
     <div><b>${liked().length}</b><small>đã thích</small></div><div><b>${plays}</b><small>lượt nghe</small></div></div>`;
-  if (secs >= 60) h += `<p class="muted" style="text-align:center;margin-top:8px">Bạn đã nghe khoảng ${totalTimeSecs(secs)} nhạc.</p>`;
+  h += listenChartHTML();
   h += `<div class="plist">
     <button class="it" data-act="avatar">${ic('image')}<span>Đổi ảnh đại diện</span></button>
     ${S.artIds.has('me:avatar') ? `<button class="it" data-act="avatarDel">${ic('trash')}<span>Xóa ảnh đại diện</span></button>` : ''}
@@ -2453,7 +2563,80 @@ function vProfile() {
   if (fav.length) h += `<h2>Nghệ sĩ bạn nghe nhiều</h2><div class="hscroll">${fav.map(a => artistCard({ ...a, ids: a.ids })).join('')}</div>`;
   return h;
 }
-function totalTimeSecs(s) { const hh = Math.floor(s / 3600), mm = Math.round((s % 3600) / 60); return hh ? `${hh} giờ ${mm} phút` : `${mm} phút`; }
+/* Biểu đồ đường: thời gian nghe theo ngày (Tuần, Tháng) hoặc theo tháng (Năm). Một chuỗi số liệu nên không cần chú thích;
+   rê chuột / chạm / phím mũi tên để xem số của từng điểm; có bảng số liệu cho trình đọc màn hình. */
+const LC = { range: 'week', idx: -1 };
+const LC_RANGES = [['week', 'Tuần', '7 ngày qua'], ['month', 'Tháng', '30 ngày qua'], ['year', 'Năm', '12 tháng qua']];
+function listenChartHTML() {
+  const ser = listenSeries(Listen.log, LC.range), total = ser.reduce((a, x) => a + x.secs, 0);
+  const from = localStorage.getItem('gd_listen_from'), [, , sub] = LC_RANGES.find(r => r[0] === LC.range);
+  const top = ser.reduce((a, x) => x.secs > a.secs ? x : a, ser[0]);
+  const fd = from ? from.split('-').reverse().slice(0, 2).map(Number).join('/') : '';
+  return `<section class="lchart" aria-label="Thời gian nghe nhạc">
+    <div class="lc-head"><div><small>Thời gian nghe</small><b>${fmtListen(total)}</b><span class="lc-sub">${sub}</span></div>
+    <div class="seg" role="group" aria-label="Khoảng thời gian">${LC_RANGES.map(([k, n]) =>
+      `<button data-lr="${k}" class="${LC.range === k ? 'on' : ''}" aria-pressed="${LC.range === k}">${n}</button>`).join('')}</div></div>
+    <div class="lc-plot"><canvas tabindex="0" role="img" aria-label="${esc(`Biểu đồ thời gian nghe ${sub}: tổng ${fmtListen(total)}${top.secs ? `, nhiều nhất ${fmtListen(top.secs)} (${top.full})` : ''}`)}"></canvas><div class="lc-tip" aria-hidden="true"><b></b><span></span></div></div>
+    ${from && ser[0].key < from ? `<p class="lc-note muted">Trước ${fd}: ước tính từ lần nghe gần nhất của mỗi bài. Từ ${fd}: thời gian nghe thật trên máy này.</p>` : ''}
+    <details><summary>Xem dạng bảng</summary><table><thead><tr><th>${LC.range === 'year' ? 'Tháng' : 'Ngày'}</th><th>Thời gian nghe</th></tr></thead>
+    <tbody>${ser.slice().reverse().map(x => `<tr><td>${esc(x.full)}</td><td>${fmtListen(x.secs)}</td></tr>`).join('')}</tbody></table></details></section>`;
+}
+function drawListenChart() {
+  const cv = document.querySelector('#view .lc-plot canvas'); if (!cv) return;
+  const W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
+  const ser = listenSeries(Listen.log, LC.range), n = ser.length, dpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d'); if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.documentElement), col = v => css.getPropertyValue(v).trim();
+  const acc = col('--acc') || '#ff7a59', mut = col('--mut') || '#9b9ba8', grid = col('--line') || '#2c2c35', surf = col('--bg2') || '#18181e';
+  const ax = niceAxis(Math.max(0, ...ser.map(x => x.secs)));
+  const L = 30, R = 10, T = 20, B = 22, pw = W - L - R, ph = H - T - B;
+  const X = i => L + (n > 1 ? i * pw / (n - 1) : pw / 2), Y = secs => T + ph - Math.min(1, secs / ax.div / ax.top) * ph;
+  g.font = `11px ${getComputedStyle(document.body).fontFamily}`;
+  g.fillStyle = mut; g.textAlign = 'left'; g.textBaseline = 'top'; g.fillText(ax.unit, 0, 0);
+  g.lineWidth = 1; g.strokeStyle = grid; g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let v = 0; v <= ax.top + 1e-9; v += ax.step) {
+    const y = Math.round(Y(v * ax.div)) + 0.5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(W - R, y); g.stroke();
+    g.fillText(String(+v.toFixed(1)).replace('.', ','), L - 6, y);
+  }
+  g.textAlign = 'center'; g.textBaseline = 'top';
+  const every = n > 12 ? 5 : W < 360 && n > 7 ? 2 : 1;
+  ser.forEach((x, i) => { if ((n - 1 - i) % every === 0) g.fillText(x.label, Math.min(W - R - 8, Math.max(L + 8, X(i))), T + ph + 7); });
+  // vùng tô nhạt + đường 2px
+  g.beginPath(); ser.forEach((x, i) => i ? g.lineTo(X(i), Y(x.secs)) : g.moveTo(X(i), Y(x.secs)));
+  g.lineTo(X(n - 1), T + ph); g.lineTo(X(0), T + ph); g.closePath();
+  g.globalAlpha = 0.12; g.fillStyle = acc; g.fill(); g.globalAlpha = 1;
+  g.beginPath(); ser.forEach((x, i) => i ? g.lineTo(X(i), Y(x.secs)) : g.moveTo(X(i), Y(x.secs)));
+  g.lineWidth = 2; g.lineJoin = g.lineCap = 'round'; g.strokeStyle = acc; g.stroke();
+  const dot = i => { g.beginPath(); g.arc(X(i), Y(ser[i].secs), 4, 0, 7); g.fillStyle = acc; g.fill(); g.lineWidth = 2; g.strokeStyle = surf; g.stroke(); };
+  const tip = cv.parentNode.querySelector('.lc-tip');
+  if (LC.idx >= 0 && LC.idx < n) {
+    const i = LC.idx, x = Math.round(X(i)) + 0.5;
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.lineWidth = 1; g.strokeStyle = mut; g.stroke();
+    dot(i);
+    tip.querySelector('b').textContent = fmtListen(ser[i].secs); tip.querySelector('span').textContent = ser[i].full;
+    tip.classList.add('on');
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.min(W - tw, Math.max(0, X(i) - tw / 2)) + 'px';
+    tip.style.top = Math.max(0, Y(ser[i].secs) - tip.offsetHeight - 12) + 'px';
+  } else { dot(n - 1); tip.classList.remove('on'); }
+  if (!cv._wired) {
+    cv._wired = true;
+    const pick = e => { const r = cv.getBoundingClientRect(), nn = listenSeries(Listen.log, LC.range).length;
+      LC.idx = Math.max(0, Math.min(nn - 1, Math.round((e.clientX - r.left - L) / Math.max(1, r.width - L - R) * (nn - 1)))); drawListenChart(); };
+    cv.addEventListener('pointermove', pick); cv.addEventListener('pointerdown', pick);
+    cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { LC.idx = -1; drawListenChart(); } });
+    cv.addEventListener('focus', () => { if (LC.idx < 0) { LC.idx = n - 1; drawListenChart(); } });
+    cv.addEventListener('blur', () => { LC.idx = -1; drawListenChart(); });
+    cv.addEventListener('keydown', e => {
+      const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return;
+      e.preventDefault(); LC.idx = Math.max(0, Math.min(n - 1, (LC.idx < 0 ? n - 1 : LC.idx) + d)); drawListenChart();
+    });
+  }
+}
+addEventListener('resize', () => drawListenChart());
 
 function vMain() { return S.tab === 'home' ? vHome() : S.tab === 'search' ? vSearch() : vLibrary(); }
 
@@ -2474,6 +2657,7 @@ function render() {
   if (q) q.addEventListener('input', () => { tq.value = S.q; });
   renderSide();
   if ($('#greet')) typewriter();
+  if (view.querySelector('.lc-plot')) { LC.idx = -1; drawListenChart(); }
 }
 
 /* ---------------- xử lý chạm trong nội dung ---------------- */
@@ -2489,6 +2673,8 @@ $('#view').addEventListener('click', e => {
   if (more) { trackMenu(more.dataset.more, S.ctx); return; }
   const act = e.target.closest('[data-act]');
   if (act) { doAct(act.dataset.act); return; }
+  const lr = e.target.closest('[data-lr]');
+  if (lr) { LC.range = lr.dataset.lr; LC.idx = -1; render(); return; }
   const lib = e.target.closest('[data-lib]');
   if (lib) { S.lib = lib.dataset.lib; render(); return; }
   const pl = e.target.closest('[data-playl]');
@@ -2756,7 +2942,7 @@ function framedByOtherSite() {
     for (const p of S.playlists) if (p.synced === undefined) { p.synced = false; p.dirty = p.dirty || 1; }   // playlist tạo trước khi có đồng bộ
     S.artIds = new Set(await dbKeys('art')); // chỉ đọc khóa, chưa nạp ảnh
     S.have = new Set(await dbKeys('blobs'));
-    loadArtistImgs(); loadArCu(); loadMe();
+    loadArtistImgs(); loadArCu(); loadMe(); backfillListen();
   } catch (e) {
     console.error(e); hideSplash();
     $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
