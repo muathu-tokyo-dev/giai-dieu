@@ -17,7 +17,9 @@
 <link rel="icon" href="icons/logo.svg" type="image/svg+xml">
 <link rel="icon" href="icons/icon-192.png" type="image/png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
+<!-- Giao diện (Tối / Sáng / Hồng): đặt trước khi trang hiện ra -->
+<script src="theme.js?v=22"></script>
 <!-- Số ?v=… phải khớp VERSION trong sw.js (test kiểm tra). Nhờ đó index.html mới không bao giờ chạy cùng app.js / style.css cũ
      còn trong bộ nhớ đệm (lỗi "đứng ở màn hình chờ" ngay sau khi cập nhật). -->
 <style data-app>
@@ -27,6 +29,8 @@
   transition:opacity .3s ease;animation:splashOut .3s ease 2.5s forwards}
 #splash img{width:112px;height:112px;animation:splashPop .6s cubic-bezier(.2,.8,.2,1) both}
 #splash.out{opacity:0;pointer-events:none}
+html[data-theme=light] #splash{background:#f6f6f9}
+html[data-theme=pink] #splash{background:#fff5f8}
 @keyframes splashOut{to{opacity:0;visibility:hidden}}
 @keyframes splashPop{from{transform:scale(.86);opacity:0}}
 @media (prefers-reduced-motion:reduce){#splash img{animation:none}}
@@ -45,6 +49,7 @@
       <button data-tab="home" class="on" title="Trang chủ"><span data-ic="home"></span>Trang chủ</button>
       <button data-tab="search" title="Tìm kiếm"><span data-ic="search"></span>Tìm kiếm</button>
       <button data-tab="library" title="Thư viện"><span data-ic="library"></span>Thư viện</button>
+      <button data-tab="settings" title="Cài đặt"><span data-ic="gear"></span>Cài đặt</button>
     </nav>
     <div class="shead"><b>Playlist của bạn</b><button class="icbtn" data-act="newPlaylist" aria-label="Tạo playlist" data-ic="plus"></button></div>
     <div id="sideList"></div>
@@ -120,6 +125,7 @@
     <button data-tab="home" class="on"><span data-ic="home"></span><small>Trang chủ</small></button>
     <button data-tab="search"><span data-ic="search"></span><small>Tìm kiếm</small></button>
     <button data-tab="library"><span data-ic="library"></span><small>Thư viện</small></button>
+    <button data-tab="settings"><span data-ic="gear"></span><small>Cài đặt</small></button>
   </nav>
 </div>
 
@@ -161,8 +167,9 @@
 <input id="file" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.aif,.aiff" hidden>
 <input id="imgFile" type="file" accept="image/*" hidden>
 <audio id="audio" playsinline preload="auto" x-webkit-airplay="allow"></audio>
-<script src="lib.js?v=21"></script>
-<script src="cloud.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="i18n.js?v=22"></script>
+<script src="lib.js?v=22"></script>
+<script src="cloud.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

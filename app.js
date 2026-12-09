@@ -13,6 +13,7 @@ const IC = {
   home: ['s', '<path d="M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>'],
   search: ['s', '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'],
   library: ['s', '<path d="M5 3v18M10 3v18M15 4l5 16"/>'],
+  gear: ['s', '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'],
   play: ['f', '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/>'],
   pause: ['f', '<rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/>'],
   next: ['f', '<path d="M5 6.2v11.6a.8.8 0 0 0 1.2.7L15 12.7a.8.8 0 0 0 0-1.4L6.2 5.5A.8.8 0 0 0 5 6.2z"/><rect x="16.5" y="5" width="2.5" height="14" rx="1"/>'],
@@ -169,12 +170,12 @@ function trackHead(t) {
 }
 // fields: [{name, label, value, type, ac}] -> Promise<obj|null>
 // note: dòng chữ nhỏ dưới tiêu đề; error: dòng báo lỗi (khi mở lại form sau lần nhập sai)
-function form(title, fields, okLabel = 'Lưu', { note = '', error = '' } = {}) {
+function form(title, fields, okLabel = T('Lưu'), { note = '', error = '' } = {}) {
   return new Promise(res => {
     openOverlay(`<form class="modal"><h3>${esc(title)}</h3>` +
       (note ? `<p class="muted">${esc(note)}</p>` : '') + (error ? `<p class="err">${esc(error)}</p>` : '') +
       fields.map(f => `<label>${esc(f.label)}</label><input name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value || '')}" autocomplete="${f.ac || 'off'}" autocapitalize="off">`).join('') +
-      `<div class="mb"><button type="button" class="btn" data-x>Hủy</button><button class="btn acc">${esc(okLabel)}</button></div></form>`, true, () => res(null));
+      `<div class="mb"><button type="button" class="btn" data-x>${T('Hủy')}</button><button class="btn acc">${esc(okLabel)}</button></div></form>`, true, () => res(null));
     const f = overlay.querySelector('form');
     f.querySelector('[data-x]').onclick = () => closeOverlay();
     f.onsubmit = e => {
@@ -188,7 +189,7 @@ function form(title, fields, okLabel = 'Lưu', { note = '', error = '' } = {}) {
 function confirmBox(title, msg, okLabel) {
   return new Promise(res => {
     openOverlay(`<div class="modal"><h3>${esc(title)}</h3><p class="muted">${esc(msg)}</p>
-      <div class="mb"><button class="btn" data-x>Hủy</button><button class="btn acc" data-ok>${esc(okLabel)}</button></div></div>`, true, () => res(false));
+      <div class="mb"><button class="btn" data-x>${T('Hủy')}</button><button class="btn acc" data-ok>${esc(okLabel)}</button></div></div>`, true, () => res(false));
     overlay.querySelector('[data-x]').onclick = () => closeOverlay();
     overlay.querySelector('[data-ok]').onclick = () => { overlayClose = null; closeOverlay(); res(true); };
   });
@@ -251,7 +252,7 @@ function hscrollNav(root) {
     if (row.parentNode.classList.contains('hwrap')) { hnavUpdate(row); return; }
     const wrap = document.createElement('div'); wrap.className = 'hwrap';
     row.before(wrap); wrap.append(row);
-    for (const [cls, label, icon, dir] of [['l', 'Cuộn sang trái', 'back', -1], ['r', 'Cuộn sang phải', 'fwd', 1]]) {
+    for (const [cls, label, icon, dir] of [['l', T('Cuộn sang trái'), 'back', -1], ['r', T('Cuộn sang phải'), 'fwd', 1]]) {
       const b = document.createElement('button');
       b.className = 'hnav ' + cls; b.setAttribute('aria-label', label); b.innerHTML = ic(icon);
       b.addEventListener('click', e => { e.stopPropagation(); row.scrollBy({ left: dir * Math.max(200, row.clientWidth * 0.8), behavior: 'smooth' }); });
@@ -317,6 +318,9 @@ function coverColor(key) {
 }
 /* Đổi bài từ màn hình khóa thì app đang chạy nền: iOS không vẽ ảnh lên canvas lúc đó (ra ảnh trống),
    nên chưa tô màu ngay mà đợi lúc quay lại app (xem visibilitychange bên dưới). */
+// Độ sáng của màu lấy từ ảnh bìa: giao diện Tối dùng màu đậm, Sáng / Hồng dùng màu nhạt (chữ tối vẫn dễ đọc).
+// Ô lời ở thanh Đang phát luôn đậm (chữ trắng).
+const tone = () => document.documentElement.dataset.theme ? { pc: 0.86, mc: 0.9, dc: 0.88, npc: 0.36 } : { pc: 0.36, mc: 0.22, dc: 0.34, npc: 0.36 };
 function tintPlayer(t) {
   if (t.id === lastColorId) return;
   if (document.hidden) { lastColorId = null; return; }
@@ -325,9 +329,10 @@ function tintPlayer(t) {
   player.style.setProperty('--pc', g[0] + '66'); $('#mini').style.removeProperty('--mc'); $('#np').style.setProperty('--npc', g[0]);
   coverColor(t.id).then(rgb => {
     if (!rgb || cur() !== t || lastColorId !== t.id) return;
-    player.style.setProperty('--pc', uiColor(rgb, 0.36));
-    $('#mini').style.setProperty('--mc', uiColor(rgb, 0.22));
-    $('#np').style.setProperty('--npc', uiColor(rgb, 0.36));
+    const k = tone();
+    player.style.setProperty('--pc', uiColor(rgb, k.pc));
+    $('#mini').style.setProperty('--mc', uiColor(rgb, k.mc));
+    $('#np').style.setProperty('--npc', uiColor(rgb, k.npc));
   });
 }
 // Ảnh tiêu biểu cho đầu trang: ảnh tự chọn, ảnh nghệ sĩ, hoặc ảnh bìa đầu tiên.
@@ -335,10 +340,12 @@ function tintKey(keys, ids) {
   for (const k of keys) if (S.artIds.has(k)) return k;
   return ids.find(id => S.artIds.has(id)) || null;
 }
+// Đổi giao diện: tô lại màu thanh phát / đầu trang theo độ sáng mới.
+addEventListener('gd-theme', () => { lastColorId = null; const t = cur(); if (t) tintPlayer(t); tintHeader(); });
 function tintHeader() {
   const el = $('#view .dbg[data-tint]'); if (!el) return;
   const key = el.dataset.tint;
-  coverColor(key).then(rgb => { if (rgb && el.isConnected) { el.style.setProperty('--dc', uiColor(rgb, 0.34)); el.classList.add('on'); } });
+  coverColor(key).then(rgb => { if (rgb && el.isConnected) { el.style.setProperty('--dc', uiColor(rgb, tone().dc)); el.classList.add('on'); } });
 }
 function firstWithArt(ids) { for (const id of ids) if (S.artIds.has(id)) return S.byId.get(id); return S.byId.get(ids[0]); }
 function groupCover(ids, size, icon, seed) { return coverHTML(firstWithArt(ids), size, icon, seed); }
@@ -378,7 +385,7 @@ async function importFiles(files) {
   const known = new Set(S.tracks.map(t => norm(t.title) + '|' + norm(t.artist) + '|' + t.size));
   for (let i = 0; i < files.length; i++) {
     let f = files[i];
-    toast(`Đang thêm ${i + 1}/${files.length}…`, 60000);
+    toast(T('Đang thêm {0}/{1}…', i + 1, files.length), 60000);
     let id = null;
     try {
       if (!/^audio\//.test(f.type) && !/\.(mp3|m4a|aac|wav|flac|aiff?|ogg|opus)$/i.test(f.name)) { skipped++; continue; }
@@ -415,11 +422,11 @@ async function importFiles(files) {
       }
     }
   }
-  let msg = `Đã thêm ${added} bài`;
-  if (skipped) msg += `, bỏ qua ${skipped} (trùng hoặc không phải nhạc)`;
-  if (failed) msg += `, lỗi ${failed}`;
-  if (remuxed) msg += ` (đã tự chuyển ${remuxed} file M4A dạng DASH sang M4A thường)`;
-  if (dash) msg += `. ${dash} file M4A dạng DASH không chuyển được định dạng: hãy tải lại bài ở dạng MP3 hoặc M4A thường`;
+  let msg = T('Đã thêm {0} bài', added);
+  if (skipped) msg += T(', bỏ qua {0} (trùng hoặc không phải nhạc)', skipped);
+  if (failed) msg += T(', lỗi {0}', failed);
+  if (remuxed) msg += T(' (đã tự chuyển {0} file M4A dạng DASH sang M4A thường)', remuxed);
+  if (dash) msg += T('. {0} file M4A dạng DASH không chuyển được định dạng: hãy tải lại bài ở dạng MP3 hoặc M4A thường', dash);
   toast(msg, dash || remuxed ? 6000 : 3500);
   if (added && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   render();
@@ -428,23 +435,23 @@ async function importFiles(files) {
 async function deleteTrack(id) {
   const t = S.byId.get(id); if (!t) return;
   if (t.cloud) { // bài từ máy tính: xóa hẳn trên Supabase, hoặc chỉ xóa bản đã tải
-    const items = [{ label: 'Xóa vĩnh viễn (khỏi Supabase và mọi máy)', icon: 'trash', danger: true, fn: () => deleteCloudTrack(id) }];
-    if (S.have.has(id)) items.unshift({ label: `Chỉ xóa bản đã tải trên ${DEVICE_NAME} (giải phóng bộ nhớ)`, icon: 'cloud', fn: () => removeDownload(id) });
+    const items = [{ label: T('Xóa vĩnh viễn (khỏi Supabase và mọi máy)'), icon: 'trash', danger: true, fn: () => deleteCloudTrack(id) }];
+    if (S.have.has(id)) items.unshift({ label: T('Chỉ xóa bản đã tải trên {0} (giải phóng bộ nhớ)', DEVICE_NAME), icon: 'cloud', fn: () => removeDownload(id) });
     sheet(items, trackHead(t));
     return;
   }
-  if (!await confirmBox('Xóa bài hát?', `“${t.title}” sẽ bị xóa khỏi app. File gốc trong app Tệp vẫn còn.`, 'Xóa')) return;
+  if (!await confirmBox(T('Xóa bài hát?'), T('“{0}” sẽ bị xóa khỏi app. File gốc trong app Tệp vẫn còn.', t.title), T('Xóa'))) return;
   await removeLocal(id, true);
-  saveState(); updatePlayerUI(); render(); toast('Đã xóa');
+  saveState(); updatePlayerUI(); render(); toast(T('Đã xóa'));
 }
 
 async function deleteCloudTrack(id) {
   const t = S.byId.get(id); if (!t || !t.cloud) return;
-  if (!await confirmBox('Xóa vĩnh viễn?', `“${t.title}” sẽ bị xóa khỏi Supabase (cả file nhạc) và biến mất trên mọi máy. Không hoàn tác được.`, 'Xóa vĩnh viễn')) return;
+  if (!await confirmBox(T('Xóa vĩnh viễn?'), T('“{0}” sẽ bị xóa khỏi Supabase (cả file nhạc) và biến mất trên mọi máy. Không hoàn tác được.', t.title), T('Xóa vĩnh viễn'))) return;
   try { await Cloud.deleteTrack(id, [t.cloud.audio, t.cloud.cover]); }
-  catch (e) { toast('Không xóa được trên Supabase: ' + e.message, 3500); return; }
+  catch (e) { toast(T('Không xóa được trên Supabase: ') + e.message, 3500); return; }
   await removeLocal(id, true);
-  saveState(); updatePlayerUI(); render(); toast('Đã xóa vĩnh viễn');
+  saveState(); updatePlayerUI(); render(); toast(T('Đã xóa vĩnh viễn'));
 }
 
 // Gỡ hẳn một bài khỏi iPhone: thông tin, file nhạc, ảnh bìa, lời bài hát, playlist, danh sách chờ.
@@ -475,16 +482,16 @@ async function removeLocal(id, byUser = false, keepInPlaylists = false) {
 
 async function editTrack(id) {
   const t = S.byId.get(id);
-  const v = await form('Sửa thông tin', [
-    { name: 'title', label: 'Tên bài hát', value: t.title },
-    { name: 'artist', label: 'Nghệ sĩ', value: t.artist },
-    { name: 'album', label: 'Album', value: t.album }], 'Lưu',
-    { note: t.cloud ? 'Thay đổi được lưu lên Supabase để mọi máy đều thấy.' : '' });
+  const v = await form(T('Sửa thông tin'), [
+    { name: 'title', label: T('Tên bài hát'), value: t.title },
+    { name: 'artist', label: T('Nghệ sĩ'), value: t.artist },
+    { name: 'album', label: 'Album', value: t.album }], T('Lưu'),
+    { note: t.cloud ? T('Thay đổi được lưu lên Supabase để mọi máy đều thấy.') : '' });
   if (!v) return;
   const next = { title: v.title || t.title, artist: v.artist || 'Nghệ sĩ không rõ', album: v.album };
   if (t.cloud) { // bài từ Supabase: sửa trên máy chủ trước, để lần đồng bộ sau không ghi đè lại
     try { await Cloud.updateTrack(id, { title: next.title, artist: next.artist === 'Nghệ sĩ không rõ' ? '' : next.artist, album: next.album }); }
-    catch (e) { toast('Không lưu được lên Supabase: ' + e.message, 3500); return; }
+    catch (e) { toast(T('Không lưu được lên Supabase: ') + e.message, 3500); return; }
   }
   if (next.title !== t.title || next.artist !== t.artist) { await dbDel('lyrics', id); if (Lyrics.id === id) Lyrics.id = null; }
   Object.assign(t, next);
@@ -494,7 +501,7 @@ async function editTrack(id) {
 async function toggleLike(id) {
   const t = S.byId.get(id); if (!t) return;
   await setLiked([t], !t.liked);
-  toast(t.liked ? 'Đã thêm vào Bài hát đã thích' : 'Đã bỏ thích');
+  toast(t.liked ? T('Đã thêm vào Bài hát đã thích') : T('Đã bỏ thích'));
   updatePlayerUI(); render();
 }
 // Thích / bỏ thích nhiều bài. Bài từ máy tính được đánh dấu "chưa gửi" (likeDirty) rồi gửi lên Supabase,
@@ -513,44 +520,44 @@ async function setLiked(list, on) {
 const PL_NAME_MAX = 200;
 async function createPlaylist(first) {
   const ids = first == null ? [] : [].concat(first);
-  const v = await form('Tạo playlist', [{ name: 'name', label: 'Tên playlist', value: `Playlist của tôi #${S.playlists.length + 1}` }], 'Tạo');
+  const v = await form(T('Tạo playlist'), [{ name: 'name', label: T('Tên playlist'), value: T('Playlist của tôi #{0}', S.playlists.length + 1) }], T('Tạo'));
   if (!v || !v.name) return null;
   const p = { id: uid(), name: v.name.slice(0, PL_NAME_MAX), trackIds: [...new Set(ids)], createdAt: Date.now(), synced: false, dirty: 0 };
   S.playlists.push(p); await touchPlaylist(p);
-  toast(ids.length ? `Đã thêm vào “${p.name}”` : 'Đã tạo playlist');
+  toast(ids.length ? T('Đã thêm vào “{0}”', p.name) : T('Đã tạo playlist'));
   render(); return p;
 }
 // Thêm một hoặc nhiều bài vào playlist (bỏ qua bài đã có).
 function addToPlaylistSheet(ids) {
   ids = [].concat(ids);
-  const items = [{ label: 'Tạo playlist mới', icon: 'plus', fn: () => createPlaylist(ids) }]
+  const items = [{ label: T('Tạo playlist mới'), icon: 'plus', fn: () => createPlaylist(ids) }]
     .concat(S.playlists.map(p => ({ label: p.name, icon: 'list', fn: async () => {
       const add = ids.filter(id => !p.trackIds.includes(id));
-      if (!add.length) return toast(ids.length > 1 ? 'Các bài này đã có trong playlist' : 'Bài này đã có trong playlist');
+      if (!add.length) return toast(ids.length > 1 ? T('Các bài này đã có trong playlist') : T('Bài này đã có trong playlist'));
       p.trackIds.push(...add); await touchPlaylist(p);
-      toast(ids.length > 1 ? `Đã thêm ${add.length} bài vào “${p.name}”` : `Đã thêm vào “${p.name}”`); render();
+      toast(ids.length > 1 ? T('Đã thêm {0} bài vào “{1}”', add.length, p.name) : T('Đã thêm vào “{0}”', p.name)); render();
     } })));
-  sheet(items, '<div class="title">Thêm vào playlist</div>');
+  sheet(items, T('<div class="title">Thêm vào playlist</div>'));
 }
 // Các bài của playlist còn trong thư viện máy này (playlist đồng bộ từ máy khác có thể chứa bài chỉ có ở máy đó).
 const plTracks = p => p.trackIds.map(id => S.byId.get(id)).filter(Boolean);
 function coverItems(key, def) {
-  const items = [{ label: 'Đổi ảnh bìa (chọn từ Ảnh)', icon: 'image', fn: () => pickCover(key) }];
-  if (S.artIds.has(key)) items.push({ label: 'Dùng ảnh mặc định (' + def + ')', icon: 'undo', fn: () => clearCover(key) });
+  const items = [{ label: T('Đổi ảnh bìa (chọn từ Ảnh)'), icon: 'image', fn: () => pickCover(key) }];
+  if (S.artIds.has(key)) items.push({ label: T('Dùng ảnh mặc định (') + def + ')', icon: 'undo', fn: () => clearCover(key) });
   return items;
 }
 async function playlistMenu(p) {
   sheet([
-    { label: 'Đổi tên', icon: 'edit', fn: () => renamePlaylist(p) },
-    ...(plTracks(p).length > 1 ? [{ label: 'Sửa playlist (sắp xếp, bỏ bài)', icon: 'drag', fn: () => go({ v: 'plEdit', a: p.id }) }] : []),
-    ...coverItems('cu:pl:' + p.id, 'ghép 4 bài gần nhất'),
-    { label: 'Xóa playlist', icon: 'trash', danger: true, fn: async () => {
-      if (!await confirmBox('Xóa playlist?', `“${p.name}” sẽ bị xóa${p.synced ? ' trên mọi máy' : ''}. Các bài hát vẫn còn trong thư viện.`, 'Xóa')) return;
+    { label: T('Đổi tên'), icon: 'edit', fn: () => renamePlaylist(p) },
+    ...(plTracks(p).length > 1 ? [{ label: T('Sửa playlist (sắp xếp, bỏ bài)'), icon: 'drag', fn: () => go({ v: 'plEdit', a: p.id }) }] : []),
+    ...coverItems('cu:pl:' + p.id, T('ghép 4 bài gần nhất')),
+    { label: T('Xóa playlist'), icon: 'trash', danger: true, fn: async () => {
+      if (!await confirmBox(T('Xóa playlist?'), T('“{0}” sẽ bị xóa{1}. Các bài hát vẫn còn trong thư viện.', p.name, p.synced ? T(' trên mọi máy') : ''), T('Xóa'))) return;
       await deletePlaylist(p); back(); } },
-  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${plTracks(p).length} bài</div></div></div>`);
+  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`);
 }
 async function renamePlaylist(p) {
-  const v = await form('Đổi tên playlist', [{ name: 'name', label: 'Tên mới', value: p.name }]);
+  const v = await form(T('Đổi tên playlist'), [{ name: 'name', label: T('Tên mới'), value: p.name }]);
   if (v && v.name) { p.name = v.name.slice(0, PL_NAME_MAX); await touchPlaylist(p); render(); }
 }
 async function deletePlaylist(p) {
@@ -560,9 +567,9 @@ async function deletePlaylist(p) {
   if (p.synced || pushingPl.has(p.id) || p.cover) { savePlDel(loadPlDel().concat({ id: p.id, cover: p.cover || null })); queuePush(); }
 }
 function artistMenu(a) {
-  sheet([{ label: 'Radio nghệ sĩ', icon: 'radio', fn: () => go({ v: 'station', a: 'aradio:' + a.name }) }]
-    .concat(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? 'ảnh nghệ sĩ' : 'ghép 4 bài gần nhất')),
-    `<div class="sh">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Playlist nghệ sĩ · ${a.ids.length} bài</div></div></div>`);
+  sheet([{ label: T('Radio nghệ sĩ'), icon: 'radio', fn: () => go({ v: 'station', a: 'aradio:' + a.name }) }]
+    .concat(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? T('ảnh nghệ sĩ') : T('ghép 4 bài gần nhất'))),
+    `<div class="sh">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${T('Playlist nghệ sĩ · {0} bài', a.ids.length)}</div></div></div>`);
 }
 
 /* ---------------- ảnh bìa tự chọn ---------------- */
@@ -578,13 +585,13 @@ async function squareImage(file, size = 600) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((res, rej) => {
-      const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('Không đọc được ảnh này')); i.src = url;
+      const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error(T('Không đọc được ảnh này'))); i.src = url;
     });
     const s = Math.min(img.naturalWidth, img.naturalHeight);
-    if (!s) throw new Error('Không đọc được ảnh này');
+    if (!s) throw new Error(T('Không đọc được ảnh này'));
     const c = document.createElement('canvas'); c.width = c.height = Math.min(size, s);
     c.getContext('2d').drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, c.width, c.height);
-    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Không xử lý được ảnh')), 'image/jpeg', 0.85));
+    return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error(T('Không xử lý được ảnh'))), 'image/jpeg', 0.85));
   } finally { URL.revokeObjectURL(url); }
 }
 async function setCover(key, file) {
@@ -592,8 +599,8 @@ async function setCover(key, file) {
     const blob = await squareImage(file);
     await dbPut('art', blob, key); dropArtUrl(key); S.artIds.add(key);
     await coverChanged(key);
-    render(); toast('Đã đổi ảnh bìa');
-  } catch (e) { toast(e.message || 'Không dùng được ảnh này', 3000); }
+    render(); toast(T('Đã đổi ảnh bìa'));
+  } catch (e) { toast(e.message || T('Không dùng được ảnh này'), 3000); }
 }
 // Ảnh bìa playlist do bạn chọn cũng được đồng bộ (tải lên <tài khoản>/playlists/).
 async function coverChanged(key) {
@@ -610,7 +617,7 @@ function loadMe() { try { S.me = { name: '', avatar: '', got: '', ...JSON.parse(
 function displayName() {
   if (S.me.name) return S.me.name;
   const e = Cloud.loggedIn && Cloud.user && Cloud.user.email;
-  return e ? e.split('@')[0] : 'Bạn';
+  return e ? e.split('@')[0] : T('Bạn');
 }
 function avatarHTML(size = 'sm') {
   if (S.artIds.has('me:avatar')) return artHTML('me:avatar', size + ' round', 'user', 'me');
@@ -619,9 +626,9 @@ function avatarHTML(size = 'sm') {
 }
 async function changeAvatar(file) {
   let blob;
-  try { blob = await squareImage(file, 400); } catch (e) { toast(e.message || 'Không dùng được ảnh này', 3000); return; }
+  try { blob = await squareImage(file, 400); } catch (e) { toast(e.message || T('Không dùng được ảnh này'), 3000); return; }
   await dbPut('art', blob, 'me:avatar'); dropArtUrl('me:avatar'); S.artIds.add('me:avatar');
-  render(); toast('Đã đổi ảnh đại diện');
+  render(); toast(T('Đã đổi ảnh đại diện'));
   if (!Cloud.loggedIn) return;
   const old = S.me.avatar, path = `${Cloud.user.id}/profile/avatar-${Date.now().toString(36)}.jpg`;
   try {
@@ -629,23 +636,23 @@ async function changeAvatar(file) {
     await Cloud.updateProfile({ avatar: path });
     S.me.avatar = S.me.got = path; saveMe();
     if (old && old !== path) Cloud.remove([old]).catch(() => {});
-  } catch (e) { toast('Đã đổi trên máy này, nhưng chưa lưu được lên Supabase: ' + e.message, 4000); }
+  } catch (e) { toast(T('Đã đổi trên máy này, nhưng chưa lưu được lên Supabase: ') + e.message, 4000); }
 }
 async function removeAvatar() {
   await clearCover('me:avatar', true); render();
   if (Cloud.loggedIn && S.me.avatar) {
     const old = S.me.avatar;
     try { await Cloud.updateProfile({ avatar: '' }); Cloud.remove([old]).catch(() => {}); S.me.avatar = S.me.got = ''; }
-    catch (e) { toast('Chưa xóa được trên Supabase: ' + e.message, 3500); }
+    catch (e) { toast(T('Chưa xóa được trên Supabase: ') + e.message, 3500); }
   }
-  saveMe(); toast('Đã xóa ảnh đại diện');
+  saveMe(); toast(T('Đã xóa ảnh đại diện'));
 }
 async function renameMe() {
-  const v = await form('Tên hiển thị', [{ name: 'name', label: 'Tên của bạn', value: S.me.name || displayName() }]);
+  const v = await form(T('Tên hiển thị'), [{ name: 'name', label: T('Tên của bạn'), value: S.me.name || displayName() }]);
   if (!v) return;
   S.me.name = v.name; saveMe(); render();
   if (Cloud.loggedIn) {
-    try { await Cloud.updateProfile({ name: v.name }); } catch (e) { toast('Chưa lưu được lên Supabase: ' + e.message, 3500); }
+    try { await Cloud.updateProfile({ name: v.name }); } catch (e) { toast(T('Chưa lưu được lên Supabase: ') + e.message, 3500); }
   }
 }
 // Lấy hồ sơ trên Supabase (máy khác có thể đã đổi tên / ảnh).
@@ -669,33 +676,33 @@ async function syncProfile() {
 async function clearCover(key, quiet) {
   if (!S.artIds.has(key)) return;
   await dbDel('art', key); S.artIds.delete(key); dropArtUrl(key);
-  if (!quiet) { await coverChanged(key); render(); toast('Đã dùng lại ảnh mặc định'); }
+  if (!quiet) { await coverChanged(key); render(); toast(T('Đã dùng lại ảnh mặc định')); }
 }
 
 /* ---------------- menu bài hát ---------------- */
 function trackMenu(id, ctx) {
   const t = S.byId.get(id); if (!t) return;
   const items = [
-    { label: t.liked ? 'Bỏ thích' : 'Thích', icon: t.liked ? 'heartf' : 'heart', fn: () => toggleLike(id) },
-    { label: 'Phát tiếp theo', icon: 'next1', fn: () => playNext(id) },
-    { label: 'Thêm vào danh sách chờ', icon: 'addq', fn: () => addToQueue(id) },
-    { label: 'Thêm vào playlist', icon: 'plus', fn: () => addToPlaylistSheet(id) },
-    { label: 'Mở radio theo bài này', icon: 'radio', fn: () => { closePlayer(); go({ v: 'station', a: 'radio:' + id }); } },
+    { label: t.liked ? T('Bỏ thích') : T('Thích'), icon: t.liked ? 'heartf' : 'heart', fn: () => toggleLike(id) },
+    { label: T('Phát tiếp theo'), icon: 'next1', fn: () => playNext(id) },
+    { label: T('Thêm vào danh sách chờ'), icon: 'addq', fn: () => addToQueue(id) },
+    { label: T('Thêm vào playlist'), icon: 'plus', fn: () => addToPlaylistSheet(id) },
+    { label: T('Mở radio theo bài này'), icon: 'radio', fn: () => { closePlayer(); go({ v: 'station', a: 'radio:' + id }); } },
   ];
-  if (ctx && ctx.playlist) items.push({ label: 'Xóa khỏi playlist này', icon: 'x', fn: async () => {
+  if (ctx && ctx.playlist) items.push({ label: T('Xóa khỏi playlist này'), icon: 'x', fn: async () => {
     const p = ctx.playlist; p.trackIds = p.trackIds.filter(x => x !== id); await touchPlaylist(p); render(); } });
   const arts = artistsOf(t);
-  items.push({ label: 'Đến nghệ sĩ', icon: 'user', fn: () => {
+  items.push({ label: T('Đến nghệ sĩ'), icon: 'user', fn: () => {
     if (arts.length === 1) { closePlayer(); go({ v: 'artist', a: arts[0] }); return; }
     sheet(arts.map(n => ({ label: n, icon: 'user', fn: () => { closePlayer(); go({ v: 'artist', a: n }); } })),
-      '<div class="title">Chọn nghệ sĩ</div>');
+      T('<div class="title">Chọn nghệ sĩ</div>'));
   } });
-  if (t.album) items.push({ label: 'Đến album', icon: 'disc', fn: () => { closePlayer(); go({ v: 'album', a: t.album }); } });
-  if (t.cloud && !S.have.has(id)) items.push({ label: 'Tải về để nghe offline', icon: 'download', fn: () => downloadOne(id) });
-  if (t.cloud && S.have.has(id)) items.push({ label: 'Xóa bản đã tải (vẫn còn trên mây)', icon: 'cloud', fn: () => removeDownload(id) });
+  if (t.album) items.push({ label: T('Đến album'), icon: 'disc', fn: () => { closePlayer(); go({ v: 'album', a: t.album }); } });
+  if (t.cloud && !S.have.has(id)) items.push({ label: T('Tải về để nghe offline'), icon: 'download', fn: () => downloadOne(id) });
+  if (t.cloud && S.have.has(id)) items.push({ label: T('Xóa bản đã tải (vẫn còn trên mây)'), icon: 'cloud', fn: () => removeDownload(id) });
   items.push(
-    { label: 'Sửa thông tin', icon: 'edit', fn: () => editTrack(id) },
-    { label: 'Xóa khỏi thư viện', icon: 'trash', danger: true, fn: () => deleteTrack(id) });
+    { label: T('Sửa thông tin'), icon: 'edit', fn: () => editTrack(id) },
+    { label: T('Xóa khỏi thư viện'), icon: 'trash', danger: true, fn: () => deleteTrack(id) });
   sheet(items, trackHead(t));
 }
 
@@ -762,18 +769,18 @@ async function loadTrack(autoplay, startAt = 0) {
     }
     try {
       blob = await downloadTrack(t, (got, total) => {
-        if (seq === loadSeq) toast(`Đang tải “${t.title}”` + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000);
+        if (seq === loadSeq) toast(T('Đang tải “{0}”', t.title) + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000);
       });
       if (seq === loadSeq) toast('', 1);
     } catch (e) {
       if (seq !== loadSeq) return;
-      toast(`Không tải được “${t.title}”: ${e.message}`, 3500);
+      toast(T('Không tải được “{0}”: {1}', t.title, e.message), 3500);
       if (autoplay) skipToDownloaded(); // mất mạng: chuyển sang bài kế tiếp đã có trên máy
       return;
     }
   }
   if (seq !== loadSeq) return; // người dùng đã chọn bài khác trong lúc chờ
-  if (!blob) { toast('Không tìm thấy dữ liệu bài hát'); return; }
+  if (!blob) { toast(T('Không tìm thấy dữ liệu bài hát')); return; }
   if (curUrl) URL.revokeObjectURL(curUrl);
   curUrl = URL.createObjectURL(blob); curStream = false; curLoadedId = t.id; retried = false; countedId = null;
   S.needsLoad = false; S.pendingPos = startAt;
@@ -804,16 +811,16 @@ function setShuffle(on) {
     if (on) applyShuffle();
     else if (S.orig) { const id = S.queue[S.qi]; S.queue = S.orig; S.orig = null; S.qi = Math.max(0, S.queue.indexOf(id)); }
   }
-  toast(on ? 'Bật phát ngẫu nhiên' : 'Tắt phát ngẫu nhiên', 1200);
+  toast(on ? T('Bật phát ngẫu nhiên') : T('Tắt phát ngẫu nhiên'), 1200);
   updatePlayerUI(); saveState(); prepareNext();
 }
 function cycleRepeat() {
   S.repeat = { off: 'all', all: 'one', one: 'off' }[S.repeat];
-  toast({ off: 'Tắt lặp lại', all: 'Lặp lại danh sách', one: 'Lặp lại bài này' }[S.repeat], 1200);
+  toast({ off: T('Tắt lặp lại'), all: T('Lặp lại danh sách'), one: T('Lặp lại bài này') }[S.repeat], 1200);
   updatePlayerUI(); saveState(); prepareNext();
 }
 function togglePlay() {
-  if (!cur()) { if (S.tracks.length) startQueue(S.tracks.slice().sort(byTitle).map(t => t.id), 0, { shuffle: true, from: 'Tất cả bài hát' }); return; }
+  if (!cur()) { if (S.tracks.length) startQueue(S.tracks.slice().sort(byTitle).map(t => t.id), 0, { shuffle: true, from: T('Tất cả bài hát') }); return; }
   if (S.needsLoad) { loadTrack(true, S.pendingPos); return; }
   if (audio.paused) audio.play().catch(() => {}); else audio.pause();
 }
@@ -884,7 +891,7 @@ function playNext(ids) {
   S.queue.splice(S.qi + 1, 0, ...ids);
   if (S.autoStart > S.qi) S.autoStart += ids.length;
   if (S.orig) S.orig.push(...ids);
-  toast(ids.length > 1 ? `Sẽ phát ${ids.length} bài tiếp theo` : 'Sẽ phát tiếp theo'); saveState(); prepareNext();
+  toast(ids.length > 1 ? T('Sẽ phát {0} bài tiếp theo', ids.length) : T('Sẽ phát tiếp theo')); saveState(); prepareNext();
 }
 // Thêm vào cuối phần bạn tự chọn (trước các bài tự động phát), như Spotify.
 function addToQueue(ids) {
@@ -893,7 +900,7 @@ function addToQueue(ids) {
   if (S.autoStart > S.qi) { S.queue.splice(S.autoStart, 0, ...ids); S.autoStart += ids.length; }
   else S.queue.push(...ids);
   if (S.orig) S.orig.push(...ids);
-  toast(ids.length > 1 ? `Đã thêm ${ids.length} bài vào danh sách chờ` : 'Đã thêm vào danh sách chờ'); saveState(); prepareNext();
+  toast(ids.length > 1 ? T('Đã thêm {0} bài vào danh sách chờ', ids.length) : T('Đã thêm vào danh sách chờ')); saveState(); prepareNext();
 }
 
 /* ---------------- playlist tự động: theo tâm trạng, Radio, Mix hằng ngày, Gợi ý hôm nay, Khám phá lại ----------------
@@ -914,7 +921,7 @@ function topArtists(ids, n = 3) {
   for (const id of ids) for (const a of artistsOf(S.byId.get(id))) if (a !== UNKNOWN_ARTIST) c.set(a, (c.get(a) || 0) + 1);
   return [...c].sort((x, y) => y[1] - x[1]).slice(0, n).map(x => x[0]);
 }
-const artistLine = ids => { const a = topArtists(ids); return a.length ? a.join(', ') + ' và hơn nữa' : ''; };
+const artistLine = ids => { const a = topArtists(ids); return a.length ? a.join(', ') + T(' và hơn nữa') : ''; };
 function dailyMixes(A) {
   const day = dayKey();
   const all = S.tracks.filter(t => A.vecs.has(t.id));
@@ -987,21 +994,21 @@ function station(id) {
   let st = null;
   if (kind === 'mood') {
     const m = MOODS.find(x => x.id === arg);
-    if (m) st = { title: m.name, sub: m.desc, ids: buildMood(m, A.vecs, dayKey()), icon: m.icon, c: m.c, short: m.name, kind };
+    if (m) st = { title: T(m.name), sub: T(m.desc), ids: buildMood(m, A.vecs, dayKey()), icon: m.icon, c: m.c, short: T(m.name), kind };
   } else if (kind === 'today') {
-    st = { title: 'Gợi ý hôm nay', sub: 'Bài bạn thích và vài bài nên nghe lại, đổi mỗi ngày', ids: todayPicks(A), icon: 'spark', c: ['#e8590c', '#fcc419'], short: 'Hôm nay', kind };
+    st = { title: T('Gợi ý hôm nay'), sub: T('Bài bạn thích và vài bài nên nghe lại, đổi mỗi ngày'), ids: todayPicks(A), icon: 'spark', c: ['#e8590c', '#fcc419'], short: T('Hôm nay'), kind };
   } else if (kind === 'mix') {
     const ids = dailyMixes(A)[+arg - 1];
     const c = [['#5f3dc4', '#b197fc'], ['#087f5b', '#63e6be'], ['#c92a2a', '#ffa8a8']][(+arg - 1) % 3];
-    if (ids) st = { title: 'Mix hằng ngày ' + arg, sub: artistLine(ids), ids, icon: 'note', c, short: 'Mix ' + arg, kind };
+    if (ids) st = { title: T('Mix hằng ngày ') + arg, sub: artistLine(ids), ids, icon: 'note', c, short: 'Mix ' + arg, kind };
   } else if (kind === 'discover') {
-    st = { title: 'Khám phá lại', sub: 'Bài lâu rồi chưa nghe, hợp với gu gần đây của bạn', ids: rediscover(A), icon: 'compass', c: ['#0b7285', '#66d9e8'], short: 'Khám phá', kind };
+    st = { title: T('Khám phá lại'), sub: T('Bài lâu rồi chưa nghe, hợp với gu gần đây của bạn'), ids: rediscover(A), icon: 'compass', c: ['#0b7285', '#66d9e8'], short: T('Khám phá'), kind };
   } else if (kind === 'radio') {
     const t = S.byId.get(arg);
-    if (t) st = { title: 'Radio: ' + t.title, sub: 'Bài nghe giống “' + t.title + '”', ids: trackRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
+    if (t) st = { title: 'Radio: ' + t.title, sub: T('Bài nghe giống “') + t.title + '”', ids: trackRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
   } else if (kind === 'aradio') {
     const a = findArtist(arg);
-    if (a.ids.length) st = { title: 'Radio ' + a.name, sub: a.name + ' và các bài nghe giống', ids: artistRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
+    if (a.ids.length) st = { title: 'Radio ' + a.name, sub: a.name + T(' và các bài nghe giống'), ids: artistRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
   }
   if (st) { st.id = id; A.lists.set(id, st); }
   return st;
@@ -1020,21 +1027,21 @@ function stationCard(st, title) {
 function autoSections() {
   const A = autoData(), cards = [];
   const hour = moodForHour(new Date().getHours()), hm = station('mood:' + hour.id);
-  if (hm && hm.ids.length) cards.push(stationCard(hm, hour.title));
+  if (hm && hm.ids.length) cards.push(stationCard(hm, T(hour.title)));
   for (const id of ['today', 'mix:1', 'mix:2', 'mix:3', 'discover']) { const st = station(id); if (st && st.ids.length) cards.push(stationCard(st)); }
-  let h = cards.length ? `<h2>Dành cho bạn</h2><div class="hscroll">${cards.join('')}</div>` : '';
+  let h = cards.length ? `<h2>${T('Dành cho bạn')}</h2><div class="hscroll">${cards.join('')}</div>` : '';
   const moods = MOODS.map(m => station('mood:' + m.id)).filter(st => st && st.ids.length);
-  if (moods.length) h += `<h2>Theo tâm trạng</h2><div class="hscroll">${moods.map(st => stationCard(st)).join('')}</div>`;
+  if (moods.length) h += `<h2>${T('Theo tâm trạng')}</h2><div class="hscroll">${moods.map(st => stationCard(st)).join('')}</div>`;
   const cloud = S.tracks.filter(t => t.cloud), todo = cloud.filter(t => !A.vecs.has(t.id)).length;
   if (cloud.length && todo > cloud.length / 2) h += `<p class="muted hint">${ic('info', 'xs')} ${A.vecs.size
-    ? `Đã phân tích ${cloud.length - todo}/${cloud.length} bài từ máy tính. Chạy <b>them_nhac.bat</b> để phân tích các bài còn lại cho playlist theo tâm trạng.`
-    : 'Playlist theo tâm trạng (Chill, Chạy bộ, Chơi game…) cần phân tích nhạc: chạy lại <b>supabase/setup.sql</b>, rồi chạy <b>them_nhac.bat</b> trên máy tính.'}</p>`;
+    ? `${T('Đã phân tích {0}/{1} bài từ máy tính. Chạy', cloud.length - todo, cloud.length)} <b>them_nhac.bat</b> ${T('để phân tích các bài còn lại cho playlist theo tâm trạng.')}`
+    : T('Playlist theo tâm trạng (Chill, Chạy bộ, Chơi game…) cần phân tích nhạc: chạy lại <b>supabase/setup.sql</b>, rồi chạy <b>them_nhac.bat</b> trên máy tính.')}</p>`;
   return h;
 }
 function stationMenu(st) {
-  sheet([{ label: 'Lưu thành playlist', icon: 'plus', fn: () => createPlaylist(st.ids) },
-    { label: 'Thêm vào danh sách chờ', icon: 'addq', fn: () => addToQueue(st.ids) }],
-    `<div class="sh">${stationCover(st, 'sm')}<div class="meta"><div class="t">${esc(st.title)}</div><div class="s">${st.ids.length} bài</div></div></div>`);
+  sheet([{ label: T('Lưu thành playlist'), icon: 'plus', fn: () => createPlaylist(st.ids) },
+    { label: T('Thêm vào danh sách chờ'), icon: 'addq', fn: () => addToQueue(st.ids) }],
+    `<div class="sh">${stationCover(st, 'sm')}<div class="meta"><div class="t">${esc(st.title)}</div><div class="s">${T('{0} bài', st.ids.length)}</div></div></div>`);
 }
 
 /* ---------------- tự động phát bài tương tự ----------------
@@ -1085,7 +1092,7 @@ function setAutoplay(on) {
     if (S.orig) S.orig = S.orig.filter(id => !gone.has(id) || S.queue.includes(id));
     S.autoStart = -1;
   }
-  toast(on ? 'Bật tự động phát bài tương tự' : 'Tắt tự động phát', 1400);
+  toast(on ? T('Bật tự động phát bài tương tự') : T('Tắt tự động phát'), 1400);
   saveState(); prepareNext(); updatePlayerUI();
 }
 const playingAuto = () => S.autoStart >= 0 && S.qi >= S.autoStart;
@@ -1138,8 +1145,8 @@ audio.addEventListener('error', async () => {
     } catch (e) {}
   }
   const code = audio.error ? audio.error.code : 0;
-  const why = { 2: 'lỗi mạng', 3: 'file bị hỏng', 4: 'định dạng iPhone không hỗ trợ' }[code] || 'không rõ lý do';
-  toast(`Không phát được bài này (${why}, mã ${code}), chuyển bài tiếp`, 4000); setTimeout(() => next(true), 800);
+  const why = { 2: T('lỗi mạng'), 3: T('file bị hỏng'), 4: T('định dạng iPhone không hỗ trợ') }[code] || T('không rõ lý do');
+  toast(T('Không phát được bài này ({0}, mã {1}), chuyển bài tiếp', why, code), 4000); setTimeout(() => next(true), 800);
 });
 
 async function updateMediaSession() {
@@ -1225,7 +1232,7 @@ function applyVol(save) {
   if (volOK) audio.volume = v * v;                     // tai người nghe theo thang log: kéo nửa thanh ≈ nhỏ đi rõ rệt
   vols.forEach(s => s.set(v));
   const icon = ic(v === 0 ? 'volx' : v < 0.5 ? 'vol1' : 'vol');
-  document.querySelectorAll('.mute').forEach(b => { b.innerHTML = icon; b.setAttribute('aria-label', v === 0 ? 'Bật tiếng' : 'Tắt tiếng'); });
+  document.querySelectorAll('.mute').forEach(b => { b.innerHTML = icon; b.setAttribute('aria-label', v === 0 ? T('Bật tiếng') : T('Tắt tiếng')); });
   if (save) try { localStorage.setItem('gd_vol', JSON.stringify(VOL)); } catch (e) {}
 }
 const vols = ['#dVol', '#pVol'].map(s => makeSlider($(s), {
@@ -1242,7 +1249,7 @@ function pickOutput() {
   if (typeof audio.webkitShowPlaybackTargetPicker === 'function') { try { audio.webkitShowPlaybackTargetPicker(); return; } catch (e) {} }
   const md = navigator.mediaDevices;
   if (md && typeof md.selectAudioOutput === 'function' && typeof audio.setSinkId === 'function') {
-    md.selectAudioOutput().then(d => audio.setSinkId(d.deviceId).then(() => toast('Đang phát qua ' + (d.label || 'thiết bị đã chọn'))))
+    md.selectAudioOutput().then(d => audio.setSinkId(d.deviceId).then(() => toast(T('Đang phát qua ') + (d.label || T('thiết bị đã chọn')))))
       .catch(e => { if (e && e.name !== 'NotAllowedError' && e.name !== 'AbortError') outputHelp(); });
     return;
   }
@@ -1254,11 +1261,11 @@ function pickOutput() {
 }
 function outputHelp() {
   const mac = /Mac/.test(navigator.platform || navigator.userAgent), android = /Android/i.test(navigator.userAgent);
-  const how = android ? 'Vuốt thanh thông báo xuống → chạm vào khung đang phát nhạc → chọn loa hoặc tai nghe Bluetooth.'
-    : mac ? 'Bấm biểu tượng Âm thanh (hoặc Trung tâm điều khiển) trên thanh menu → chọn loa, tai nghe Bluetooth hoặc AirPlay.'
-    : 'Bấm biểu tượng loa ở góc phải thanh tác vụ Windows → bấm mũi tên cạnh thanh âm lượng → chọn loa hoặc tai nghe Bluetooth.';
-  sheet([], `<div class="title">Chọn loa / tai nghe</div><p>Trình duyệt này không cho trang web tự chọn thiết bị phát. ${esc(how)}</p>
-    <p>Mở app bằng <b>Safari</b> (iPhone, iPad, Mac) để chọn AirPlay và tai nghe Bluetooth ngay trong app.</p>`);
+  const how = android ? T('Vuốt thanh thông báo xuống → chạm vào khung đang phát nhạc → chọn loa hoặc tai nghe Bluetooth.')
+    : mac ? T('Bấm biểu tượng Âm thanh (hoặc Trung tâm điều khiển) trên thanh menu → chọn loa, tai nghe Bluetooth hoặc AirPlay.')
+    : T('Bấm biểu tượng loa ở góc phải thanh tác vụ Windows → bấm mũi tên cạnh thanh âm lượng → chọn loa hoặc tai nghe Bluetooth.');
+  sheet([], `<div class="title">${T('Chọn loa / tai nghe')}</div><p>${T('Trình duyệt này không cho trang web tự chọn thiết bị phát. {0}', esc(how))}</p>
+    <p>${T('Mở app bằng')} <b>Safari</b> ${T('(iPhone, iPad, Mac) để chọn AirPlay và tai nghe Bluetooth ngay trong app.')}</p>`);
 }
 document.querySelectorAll('.cast').forEach(b => { b.onclick = e => { e.stopPropagation(); pickOutput(); }; });
 if (window.WebKitPlaybackTargetAvailabilityEvent) {
@@ -1298,13 +1305,13 @@ function updatePlayerUI() {
   }
   $('#npTitle').textContent = $('#npTopT').textContent = t.title; $('#npArtist').textContent = t.artist;
   $('#npLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#npLike').classList.toggle('on', !!t.liked);
-  $('#npLike').setAttribute('aria-label', t.liked ? 'Bỏ thích' : 'Thích (thêm vào Bài hát đã thích)');
+  $('#npLike').setAttribute('aria-label', t.liked ? T('Bỏ thích') : T('Thích (thêm vào Bài hát đã thích)'));
   ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
   $('#plTitle').textContent = t.title; $('#plArtist').textContent = t.artist;
-  $('#plFrom').textContent = playingAuto() ? 'Tự động phát · bài tương tự' : S.from || t.album || 'Thư viện';
+  $('#plFrom').textContent = playingAuto() ? T('Tự động phát · bài tương tự') : S.from || t.album || T('Thư viện');
   $('#plLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#plLike').classList.toggle('on', !!t.liked);
   $('#bPlay').innerHTML = $('#dPlay').innerHTML = ic(playing ? 'pause' : 'play');
-  ['#bPlay', '#dPlay', '#miniPlay'].forEach(b => $(b).setAttribute('aria-label', playing ? 'Tạm dừng' : 'Phát'));
+  ['#bPlay', '#dPlay', '#miniPlay'].forEach(b => $(b).setAttribute('aria-label', playing ? T('Tạm dừng') : T('Phát')));
   ['#bShuf', '#dShuf'].forEach(b => $(b).classList.toggle('on', S.shuffle));
   ['#bRep', '#dRep'].forEach(b => { $(b).innerHTML = ic(S.repeat === 'one' ? 'repeat1' : 'repeat'); $(b).classList.toggle('on', S.repeat !== 'off'); });
   tintPlayer(t);
@@ -1390,19 +1397,19 @@ function showQueue() {
     const t = S.byId.get(S.queue[i]); if (!t) return '';
     const now = i === S.qi;
     return `<div class="qrow ${now ? 'now' : ''}" data-qi="${i}">${coverHTML(t, 'sm')}<div class="meta"><div class="t ${now ? 'on' : ''}">${esc(t.title)}</div>` +
-      `<div class="s">${esc(t.artist)}</div></div>${now ? '' : `<button class="icbtn rm" data-rm="${i}" aria-label="Bỏ khỏi danh sách chờ">${ic('x')}</button>` +
-      `<span class="handle" aria-label="Kéo để đổi thứ tự">${ic('drag')}</span>`}</div>`;
+      `<div class="s">${esc(t.artist)}</div></div>${now ? '' : `<button class="icbtn rm" data-rm="${i}" aria-label="${T('Bỏ khỏi danh sách chờ')}">${ic('x')}</button>` +
+      `<span class="handle" aria-label="${T('Kéo để đổi thứ tự')}">${ic('drag')}</span>`}</div>`;
   };
   const upto = Math.min(S.queue.length, S.qi + 200), manual = [], auto = [];
   for (let i = S.qi + 1; i < upto; i++) (i >= A && S.autoStart >= 0 ? auto : manual).push(i);
-  let html = `<div class="sheet queue"><div class="grab"></div><div class="title">Danh sách chờ</div>`;
-  if (S.qi >= 0) html += `<div class="qh">Đang phát</div>` + row(S.qi);
+  let html = `<div class="sheet queue"><div class="grab"></div><div class="title">${T('Danh sách chờ')}</div>`;
+  if (S.qi >= 0) html += `<div class="qh">${T('Đang phát')}</div>` + row(S.qi);
   html += `<div class="qlist">`;
-  if (manual.length) html += `<div class="qh">Tiếp theo${S.from && !playingAuto() ? ' · ' + esc(S.from) : ''}</div>` + manual.map(row).join('');
-  if (auto.length) html += `<div class="qh">Tự động phát · bài tương tự</div>` + auto.map(row).join('');
+  if (manual.length) html += `<div class="qh">${T('Tiếp theo{0}', S.from && !playingAuto() ? ' · ' + esc(S.from) : '')}</div>` + manual.map(row).join('');
+  if (auto.length) html += `<div class="qh">${T('Tự động phát · bài tương tự')}</div>` + auto.map(row).join('');
   html += `</div>`;
-  if (!manual.length && !auto.length) html += '<p>Không còn bài nào tiếp theo.</p>';
-  html += `<button class="it toggle" data-auto><span>Tự động phát<small>Hết danh sách thì phát tiếp bài tương tự</small></span>` +
+  if (!manual.length && !auto.length) html += T('<p>Không còn bài nào tiếp theo.</p>');
+  html += `<button class="it toggle" data-auto><span>${T('Tự động phát')}<small>${T('Hết danh sách thì phát tiếp bài tương tự')}</small></span>` +
     `<span class="sw ${S.autoplay ? 'on' : ''}" role="switch" aria-checked="${S.autoplay}"></span></button></div>`;
   openOverlay(html);
   const sh = overlay.querySelector('.sheet'); sh.scrollTop = scroll;
@@ -1491,16 +1498,16 @@ function sortable(list, itemSel, onDrop) {
 function timerMenu() {
   const setT = min => {
     clearTimeout(S.sleepTimer); S.sleepEnd = false; S.sleepAt = 0;
-    if (min === 'end') { S.sleepEnd = true; toast('Sẽ dừng khi hết bài này'); }
+    if (min === 'end') { S.sleepEnd = true; toast(T('Sẽ dừng khi hết bài này')); }
     else if (min) { S.sleepAt = Date.now() + min * 60000;
       S.sleepTimer = setTimeout(checkSleep, min * 60000);
-      toast(`Sẽ dừng phát sau ${min} phút`); }
-    else toast('Đã tắt hẹn giờ');
+      toast(T('Sẽ dừng phát sau {0} phút', min)); }
+    else toast(T('Đã tắt hẹn giờ'));
     updateTimerTxt();
   };
   sheet([15, 30, 45, 60].map(m => ({ label: `${m} phút`, fn: () => setT(m) }))
     .concat([{ label: 'Khi hết bài này', fn: () => setT('end') }, { label: 'Tắt hẹn giờ', fn: () => setT(0) }]),
-    '<div class="title">Hẹn giờ tắt nhạc</div>');
+    T('<div class="title">Hẹn giờ tắt nhạc</div>'));
 }
 /* Khi app chạy nền, iOS có thể trì hoãn setTimeout. Vì vậy ngoài bộ đếm giờ, ta còn
    so với giờ hẹn (S.sleepAt) mỗi khi nhạc đang chạy (timeupdate) và khi mở lại app. */
@@ -1508,14 +1515,14 @@ function checkSleep() {
   if (!S.sleepAt || Date.now() < S.sleepAt) return;
   S.sleepAt = 0; clearTimeout(S.sleepTimer);
   resumeOnReturn = false;
-  if (!audio.paused) { audio.pause(); toast('Đã dừng theo hẹn giờ'); }
+  if (!audio.paused) { audio.pause(); toast(T('Đã dừng theo hẹn giờ')); }
   updateTimerTxt();
 }
 function updateTimerTxt() {
   checkSleep();
   const el = $('#timerTxt');
-  if (S.sleepEnd) el.textContent = 'Dừng khi hết bài';
-  else if (S.sleepAt > Date.now()) el.textContent = 'Dừng sau ' + Math.ceil((S.sleepAt - Date.now()) / 60000) + ' phút';
+  if (S.sleepEnd) el.textContent = T('Dừng khi hết bài');
+  else if (S.sleepAt > Date.now()) el.textContent = T('Dừng sau ') + Math.ceil((S.sleepAt - Date.now()) / 60000) + T(' phút');
   else el.textContent = '';
   $('#bTimer').classList.toggle('on', !!el.textContent);
 }
@@ -1532,11 +1539,11 @@ async function fetchJSON(url, ms = 12000) {
   try {
     const r = await fetch(url, { signal: ac.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
     if (r.status === 404) return null;
-    if (!r.ok) throw new Error('máy chủ lời bài hát lỗi ' + r.status);
+    if (!r.ok) throw new Error(T('máy chủ lời bài hát lỗi ') + r.status);
     const txt = await r.text();
-    if (txt.length > 5e6) throw new Error('dữ liệu quá lớn');
+    if (txt.length > 5e6) throw new Error(T('dữ liệu quá lớn'));
     return JSON.parse(txt);
-  } catch (e) { throw new Error(e.name === 'AbortError' ? 'hết thời gian chờ' : e.message || 'lỗi mạng'); }
+  } catch (e) { throw new Error(e.name === 'AbortError' ? T('hết thời gian chờ') : e.message || T('lỗi mạng')); }
   finally { clearTimeout(tm); }
 }
 async function findLyrics(t) {
@@ -1576,28 +1583,28 @@ async function showLyrics(force, { cacheOnly = false } = {}) {
   const t = cur();
   if (!t) return;
   Lyrics.id = t.id; Lyrics.lines = null; Lyrics.idx = -1; Lyrics.holdUntil = 0; Lyrics.html = '';
-  const msg = (m, retry) => `<div class="lmsg"><p>${esc(m)}</p>${retry ? `<button class="btn" data-lyr="retry">${ic('sync')} Tìm lại</button>` : ''}</div>`;
+  const msg = (m, retry) => `<div class="lmsg"><p>${esc(m)}</p>${retry ? `<button class="btn" data-lyr="retry">${T('{0} Tìm lại', ic('sync'))}</button>` : ''}</div>`;
   const put = (h, keep) => { if (Lyrics.id !== t.id) return; if (keep) Lyrics.html = h; lyrBoxes().forEach(b => { b.innerHTML = h; b.scrollTop = 0; }); };
-  put(msg(cacheOnly ? '' : 'Đang tìm lời bài hát…'));
+  put(msg(cacheOnly ? '' : T('Đang tìm lời bài hát…')));
   let rec;
   try { rec = await getLyrics(t, force, cacheOnly); }
-  catch (e) { put(msg(`Không tải được lời bài hát (${e.message}). Lần đầu xem lời cần có mạng.`, true)); return; }
+  catch (e) { put(msg(T('Không tải được lời bài hát ({0}). Lần đầu xem lời cần có mạng.', e.message), true)); return; }
   if (Lyrics.id !== t.id) return;                          // đã chuyển bài
   if (!rec) {                                              // thanh bên phải, chưa bật tự tìm lời, máy chưa lưu lời bài này
-    put(`<div class="lmsg"><button class="btn" data-lyr="enable">${ic('lyrics')} Hiện lời bài hát</button>
-      <small>Lời được tìm trên LRCLIB, chỉ gửi đi tên bài và nghệ sĩ.</small></div>`);
+    put(`<div class="lmsg"><button class="btn" data-lyr="enable">${T('{0} Hiện lời bài hát', ic('lyrics'))}</button>
+      <small>${T('Lời được tìm trên LRCLIB, chỉ gửi đi tên bài và nghệ sĩ.')}</small></div>`);
     Lyrics.id = null; return;
   }
   const lines = rec.synced ? parseLRC(rec.synced) : [];
-  const src = '<p class="lsrc">Lời bài hát: LRCLIB</p>';
+  const src = T('<p class="lsrc">Lời bài hát: LRCLIB</p>');
   if (lines.length) {
     Lyrics.lines = lines;
     put(lines.map((x, i) => `<p class="ln" data-li="${i}">${esc(x.l) || '♪'}</p>`).join('') + src, true);
     syncLyrics(true);
   } else if (rec.plain) {
-    put('<p class="lnote">Lời chưa có mốc thời gian</p>' +
+    put(T('<p class="lnote">Lời chưa có mốc thời gian</p>') +
       rec.plain.split(/\r?\n/).map(l => `<p class="ln plain">${esc(l.trim()) || '&nbsp;'}</p>`).join('') + src, true);
-  } else put(msg(rec.instrumental ? 'Bài này là nhạc không lời.' : 'Chưa tìm thấy lời cho bài này.', !rec.instrumental), true);
+  } else put(msg(rec.instrumental ? T('Bài này là nhạc không lời.') : T('Chưa tìm thấy lời cho bài này.'), !rec.instrumental), true);
 }
 // Cần lời của bài đang phát ở đâu đó (trình phát to đang mở phần lời, hoặc thanh bên phải đang hiện) mà chưa có: tìm.
 function ensureLyrics() {
@@ -1778,7 +1785,7 @@ document.addEventListener('visibilitychange', () => {
   if (cur()) tintPlayer(cur());
   if (resumeOnReturn && cur() && audio.paused) {
     if (S.needsLoad) loadTrack(true, S.pendingPos);
-    else audio.play().then(() => toast('Tiếp tục phát', 1500)).catch(() => {});
+    else audio.play().then(() => toast(T('Tiếp tục phát'), 1500)).catch(() => {});
   }
   resumeOnReturn = false;
 });
@@ -1811,14 +1818,14 @@ function downloadTrack(t, onProgress) {
 async function downloadOne(id) {
   const t = S.byId.get(id); if (!t || !t.cloud) return;
   try {
-    await downloadTrack(t, (got, total) => toast(`Đang tải “${t.title}”` + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000));
-    toast('Đã tải về, nghe được khi không có mạng');
-  } catch (e) { toast('Không tải được: ' + e.message, 3500); }
+    await downloadTrack(t, (got, total) => toast(T('Đang tải “{0}”', t.title) + (total ? ` ${Math.floor(got / total * 100)}%` : '…'), 60000));
+    toast(T('Đã tải về, nghe được khi không có mạng'));
+  } catch (e) { toast(T('Không tải được: ') + e.message, 3500); }
 }
 async function removeDownload(id) {
   dropPrep(id);
   await dbDel('blobs', id); S.have.delete(id); markRow(id);
-  toast('Đã xóa bản tải về. Bài vẫn còn trên mây, phát lại sẽ tự tải.');
+  toast(T('Đã xóa bản tải về. Bài vẫn còn trên mây, phát lại sẽ tự tải.'));
 }
 // Không tải được bài (thường do mất mạng): nhảy tới bài kế tiếp đã có trên máy.
 function skipToDownloaded() {
@@ -1979,7 +1986,7 @@ let pushT = null, pushChain = Promise.resolve();
 function queuePush(ms = 1500) {
   if (!Cloud.ready || !Cloud.loggedIn) return;
   clearTimeout(pushT);
-  pushT = setTimeout(() => pushChanges().catch(e => { if (e.code === 'session_expired') toast('Phiên đăng nhập đã hết hạn. Vào Thư viện → ☁ để đăng nhập lại.', 4000); }), ms);
+  pushT = setTimeout(() => pushChanges().catch(e => { if (e.code === 'session_expired') toast(T('Phiên đăng nhập đã hết hạn. Vào Thư viện → ☁ để đăng nhập lại.'), 4000); }), ms);
 }
 // Chạy lần lượt (không bao giờ hai lần gửi cùng lúc).
 function pushChanges() {
@@ -2160,15 +2167,15 @@ async function syncCloud({ quiet = false } = {}) {
       if (await pullArtistCovers()) res.artistCovers = true;
       await syncProfile();
       lastSync = Date.now(); localStorage.setItem('gd_lastSync', String(lastSync));
-      const parts = [res.added && `${res.added} bài mới`, res.updated && `${res.updated} bài cập nhật`, res.removed && `gỡ ${res.removed} bài`,
-        res.playlists && 'playlist', res.liked && 'bài đã thích', res.artistCovers && 'ảnh nghệ sĩ',
-        res.analyzed && `phân loại ${res.analyzed} bài theo tâm trạng`].filter(Boolean);
-      if (parts.length) toast('Đã đồng bộ: ' + parts.join(', '), 3000);
-      else if (!quiet) toast('Thư viện đã mới nhất');
+      const parts = [res.added && T('{0} bài mới', res.added), res.updated && T('{0} bài cập nhật', res.updated), res.removed && T('gỡ {0} bài', res.removed),
+        res.playlists && 'playlist', res.liked && T('bài đã thích'), res.artistCovers && T('ảnh nghệ sĩ'),
+        res.analyzed && T('phân loại {0} bài theo tâm trạng', res.analyzed)].filter(Boolean);
+      if (parts.length) toast(T('Đã đồng bộ: ') + parts.join(', '), 3000);
+      else if (!quiet) toast(T('Thư viện đã mới nhất'));
       return res;
     } catch (e) {
-      if (e.code === 'session_expired') toast('Phiên đăng nhập đã hết hạn. Vào Thư viện → ☁ để đăng nhập lại.', 4000);
-      else if (!quiet) toast('Không đồng bộ được: ' + e.message, 3500);
+      if (e.code === 'session_expired') toast(T('Phiên đăng nhập đã hết hạn. Vào Thư viện → ☁ để đăng nhập lại.'), 4000);
+      else if (!quiet) toast(T('Không đồng bộ được: ') + e.message, 3500);
       return null;
     } finally {
       S.syncing = false; setSyncIcon(false); render(); updatePlayerUI();
@@ -2182,51 +2189,51 @@ let dlAll = null;
 async function downloadAll() {
   if (dlAll) { dlAll.stop = true; return; }
   const list = S.tracks.filter(t => t.cloud && !S.have.has(t.id));
-  if (!list.length) return toast('Tất cả bài đã có trên máy');
+  if (!list.length) return toast(T('Tất cả bài đã có trên máy'));
   dlAll = { stop: false };
   let ok = 0, fail = 0;
   for (const t of list) {
     if (dlAll.stop) break;
     try {
-      await downloadTrack(t, (got, total) => toast(`Đang tải ${ok + fail + 1}/${list.length}: ${t.title}` +
+      await downloadTrack(t, (got, total) => toast(T('Đang tải {0}/{1}: {2}', ok + fail + 1, list.length, t.title) +
         (total ? ` ${Math.floor(got / total * 100)}%` : ''), 60000));
       ok++;
     } catch (e) { fail++; if (e.status === 0) break; } // mất mạng: dừng
   }
   const stopped = dlAll.stop; dlAll = null;
-  toast(`${stopped ? 'Đã dừng. ' : ''}Đã tải ${ok} bài` + (fail ? `, lỗi ${fail}` : '') + (ok + fail < list.length ? `, còn ${list.length - ok - fail} bài` : ''), 4000);
+  toast(T('{0}Đã tải {1} bài', stopped ? T('Đã dừng. ') : '', ok) + (fail ? T(', lỗi {0}', fail) : '') + (ok + fail < list.length ? T(', còn {0} bài', list.length - ok - fail) : ''), 4000);
   render();
 }
 async function removeAllDownloads() {
   const list = S.tracks.filter(t => t.cloud && S.have.has(t.id) && t.id !== curLoadedId);
-  if (!await confirmBox('Xóa các bản đã tải?', `${list.length} bài từ máy tính sẽ bị xóa khỏi bộ nhớ ${DEVICE_NAME} (vẫn còn trên mây, phát lại sẽ tự tải).`, 'Xóa')) return;
+  if (!await confirmBox(T('Xóa các bản đã tải?'), T('{0} bài từ máy tính sẽ bị xóa khỏi bộ nhớ {1} (vẫn còn trên mây, phát lại sẽ tự tải).', list.length, DEVICE_NAME), T('Xóa'))) return;
   for (const t of list) { await dbDel('blobs', t.id); S.have.delete(t.id); }
-  render(); toast('Đã giải phóng bộ nhớ');
+  render(); toast(T('Đã giải phóng bộ nhớ'));
 }
 
 async function login(error = '') {
-  const v = await form('Đăng nhập Supabase', [
+  const v = await form(T('Đăng nhập Supabase'), [
     { name: 'email', label: 'Email', value: (Cloud.user && Cloud.user.email) || localStorage.getItem('gd_email') || '', type: 'email', ac: 'username' },
-    { name: 'password', label: 'Mật khẩu', type: 'password', ac: 'current-password' }], 'Đăng nhập',
-    { note: 'Đăng nhập để lấy nhạc bạn đã tải lên từ máy tính.', error });
+    { name: 'password', label: T('Mật khẩu'), type: 'password', ac: 'current-password' }], T('Đăng nhập'),
+    { note: T('Đăng nhập để lấy nhạc bạn đã tải lên từ máy tính.'), error });
   if (!v) return false;
-  if (!v.email || !v.password) return login('Hãy nhập email và mật khẩu.');
-  toast('Đang đăng nhập…', 60000);
+  if (!v.email || !v.password) return login(T('Hãy nhập email và mật khẩu.'));
+  toast(T('Đang đăng nhập…'), 60000);
   try { await Cloud.login(v.email, v.password); }
   catch (e) { toast('', 1); return login(e.message); }
   localStorage.setItem('gd_email', v.email);
-  toast('Đã đăng nhập, đang đồng bộ…', 60000);
+  toast(T('Đã đăng nhập, đang đồng bộ…'), 60000);
   render(); await syncCloud();
   return true;
 }
 async function logout(everywhere = false) {
   const n = S.tracks.filter(t => t.cloud).length;
-  const msg = `${n} bài từ máy tính và các playlist đã đồng bộ sẽ được gỡ khỏi máy này (vẫn còn trên Supabase, đăng nhập lại là có). Nhạc bạn nhập bằng nút + vẫn giữ nguyên.`;
-  if (!await confirmBox(everywhere ? 'Đăng xuất khỏi mọi thiết bị?' : 'Đăng xuất?',
-    everywhere ? 'Mọi máy đang đăng nhập tài khoản này (kể cả máy bị mất) sẽ bị đăng xuất. ' + msg : msg, 'Đăng xuất')) return;
+  const msg = T('{0} bài từ máy tính và các playlist đã đồng bộ sẽ được gỡ khỏi máy này (vẫn còn trên Supabase, đăng nhập lại là có). Nhạc bạn nhập bằng nút + vẫn giữ nguyên.', n);
+  if (!await confirmBox(everywhere ? T('Đăng xuất khỏi mọi thiết bị?') : T('Đăng xuất?'),
+    everywhere ? T('Mọi máy đang đăng nhập tài khoản này (kể cả máy bị mất) sẽ bị đăng xuất. ') + msg : msg, T('Đăng xuất'))) return;
   try { await pushChanges(); } catch (e) { /* mất mạng: playlist chưa gửi được vẫn được giữ lại trên máy */ }
   try { await Cloud.logout(everywhere); }
-  catch (e) { toast('Chưa đăng xuất được các thiết bị khác: ' + e.message + '. Hãy thử lại khi có mạng.', 4500); return; }
+  catch (e) { toast(T('Chưa đăng xuất được các thiết bị khác: ') + e.message + T('. Hãy thử lại khi có mạng.'), 4500); return; }
   clearTimeout(pushT);
   // Playlist giữ lại (có thay đổi chưa gửi) vẫn giữ mã các bài từ máy tính: đăng nhập lại là bài hiện lại,
   // và lần gửi sau không làm mất bài khỏi playlist trên Supabase.
@@ -2238,24 +2245,24 @@ async function logout(everywhere = false) {
   if (S.me.got) await clearCover('me:avatar', true);         // ảnh đại diện của tài khoản: không giữ sau khi đăng xuất
   S.me = { name: '', avatar: '', got: '' }; localStorage.removeItem('gd_me');
   lastSync = 0; localStorage.removeItem('gd_lastSync');
-  saveState(); updatePlayerUI(); render(); toast('Đã đăng xuất');
+  saveState(); updatePlayerUI(); render(); toast(T('Đã đăng xuất'));
 }
 function cloudMenu() {
-  if (!Cloud.ready) return toast('Chưa cấu hình Supabase (supabase/config.json)', 3500);
+  if (!Cloud.ready) return toast(T('Chưa cấu hình Supabase (supabase/config.json)'), 3500);
   if (!Cloud.loggedIn) return login();
   const cl = S.tracks.filter(t => t.cloud), missing = cl.filter(t => !S.have.has(t.id));
   const mb = missing.reduce((a, t) => a + (t.size || 0), 0) / 1048576;
-  const when = lastSync ? new Date(lastSync).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : 'chưa';
+  const when = lastSync ? new Date(lastSync).toLocaleString(LOCALE, { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : T('chưa');
   const old = !Cloud.features.likes || !Cloud.features.playlists;
-  const head = `<div class="title">Nhạc từ máy tính</div><p class="muted" style="padding:0 4px 8px">${esc(Cloud.user.email || '')}<br>
-    ${cl.length} bài · ${cl.length - missing.length} bài đã tải về máy · đồng bộ lần cuối: ${when}</p>` +
-    (old ? `<p class="warn">Playlist và bài đã thích chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.</p>`
-      : !Cloud.features.listening ? `<p class="warn">Biểu đồ thời gian nghe chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.</p>` : '');
-  const items = [{ label: S.syncing ? 'Đang đồng bộ…' : 'Đồng bộ ngay', icon: 'sync', fn: () => syncCloud() }];
-  if (dlAll) items.push({ label: 'Dừng tải', icon: 'x', fn: downloadAll });
-  else if (missing.length) items.push({ label: `Tải tất cả để nghe offline (${missing.length} bài, ${mb.toFixed(0)} MB)`, icon: 'download', fn: downloadAll });
-  if (cl.length - missing.length) items.push({ label: 'Xóa các bản đã tải (giải phóng bộ nhớ)', icon: 'trash', fn: removeAllDownloads });
-  items.push({ label: 'Đăng xuất', icon: 'logout', danger: true, fn: logout });
+  const head = `<div class="title">${T('Nhạc từ máy tính')}</div><p class="muted" style="padding:0 4px 8px">${esc(Cloud.user.email || '')}<br>
+    ${T('{0} bài · {1} bài đã tải về máy · đồng bộ lần cuối: {2}', cl.length, cl.length - missing.length, when)}</p>` +
+    (old ? `<p class="warn">${T('Playlist và bài đã thích chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.')}</p>`
+      : !Cloud.features.listening ? `<p class="warn">${T('Biểu đồ thời gian nghe chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.')}</p>` : '');
+  const items = [{ label: S.syncing ? T('Đang đồng bộ…') : T('Đồng bộ ngay'), icon: 'sync', fn: () => syncCloud() }];
+  if (dlAll) items.push({ label: T('Dừng tải'), icon: 'x', fn: downloadAll });
+  else if (missing.length) items.push({ label: T('Tải tất cả để nghe offline ({0} bài, {1} MB)', missing.length, mb.toFixed(0)), icon: 'download', fn: downloadAll });
+  if (cl.length - missing.length) items.push({ label: T('Xóa các bản đã tải (giải phóng bộ nhớ)'), icon: 'trash', fn: removeAllDownloads });
+  items.push({ label: T('Đăng xuất'), icon: 'logout', danger: true, fn: logout });
   sheet(items, head);
 }
 
@@ -2269,7 +2276,7 @@ function cloudMenu() {
   view.addEventListener('touchmove', e => {
     if (y0 == null) return;
     dy = e.touches[0].clientY - y0;
-    if (dy > 10) { ptr.classList.add('show'); ptr.textContent = dy > 80 ? 'Thả để đồng bộ' : 'Kéo xuống để đồng bộ'; }
+    if (dy > 10) { ptr.classList.add('show'); ptr.textContent = dy > 80 ? T('Thả để đồng bộ') : T('Kéo xuống để đồng bộ'); }
   }, { passive: true });
   view.addEventListener('touchend', () => {
     if (y0 == null) return;
@@ -2321,7 +2328,7 @@ $('#tBack').onclick = () => { if (S.stack.length) back(); };
 // Thu gọn / mở rộng thanh bên (chỉ còn icon), nhớ lựa chọn.
 function setSideMin(on) {
   $('#app').classList.toggle('sidemin', on);
-  const b = $('#sideTog'), label = on ? 'Mở rộng thanh bên' : 'Thu gọn thanh bên';
+  const b = $('#sideTog'), label = on ? T('Mở rộng thanh bên') : T('Thu gọn thanh bên');
   b.setAttribute('aria-label', label); b.title = label; b.setAttribute('aria-expanded', String(!on));
   try { localStorage.setItem('gd_sidemin', on ? '1' : ''); } catch (e) {}
 }
@@ -2338,9 +2345,9 @@ function renderSide() {
   if (!isDesk()) return;
   const r = route(), here = r.v + (r.a != null ? ':' + r.a : '');
   const item = (go, cover, t, sub) => `<button class="srow${here === go ? ' on' : ''}" data-go="${esc(go)}" title="${esc(t)}">${cover}<div class="meta"><div class="t">${esc(t)}</div><div class="s">${esc(sub)}</div></div></button>`;
-  const h = item('liked', `<div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, 'Bài hát đã thích', `Playlist · ${liked().length} bài`)
-    + S.playlists.slice().reverse().map(p => item('playlist:' + p.id, playlistCover(p, 'sm'), p.name, `Playlist · ${plTracks(p).length} bài`)).join('')
-    + artistPlaylists().map(a => item('artist:' + a.name, artistCover(a, 'sm'), a.name, `Nghệ sĩ · ${a.ids.length} bài`)).join('');
+  const h = item('liked', `<div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, T('Bài hát đã thích'), T('Playlist · {0} bài', liked().length))
+    + S.playlists.slice().reverse().map(p => item('playlist:' + p.id, playlistCover(p, 'sm'), p.name, T('Playlist · {0} bài', plTracks(p).length))).join('')
+    + artistPlaylists().map(a => item('artist:' + a.name, artistCover(a, 'sm'), a.name, T('Nghệ sĩ · {0} bài', a.ids.length))).join('');
   const box = $('#sideList');
   if (box._h !== h) { box._h = h; box.innerHTML = h; hydrateArt(box); }
   const av = avatarHTML('sm'), tav = $('#tAv');
@@ -2362,8 +2369,8 @@ function rowHTML(t, l, i, sub) {
   const on = cur() && cur().id === t.id ? 'on' : '';
   const sel = S.sel ? (S.sel.ids.has(t.id) ? ' sel' : '') : '';
   return `<div class="row${sel}" data-id="${esc(t.id)}" data-l="${l}" data-i="${i}"><span class="ck">${ic('check')}</span>${coverHTML(t, 'sm')}
-    <div class="meta"><div class="t ${on}">${esc(t.title)}</div><div class="s">${t.cloud ? `<span class="cl ${S.have.has(t.id) ? 'hidden' : ''}" title="Chưa tải về máy">${ic('cloud', 'xs')}</span>` : ''}${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : t.artist)}</div></div>
-    <button class="icbtn more" data-more="${esc(t.id)}" aria-label="Tùy chọn">${ic('more')}</button></div>`;
+    <div class="meta"><div class="t ${on}">${esc(t.title)}</div><div class="s">${t.cloud ? `<span class="cl ${S.have.has(t.id) ? 'hidden' : ''}" title="${T('Chưa tải về máy')}">${ic('cloud', 'xs')}</span>` : ''}${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : t.artist)}</div></div>
+    <button class="icbtn more" data-more="${esc(t.id)}" aria-label="${T('Tùy chọn')}">${ic('more')}</button></div>`;
 }
 function rowsHTML(tracks, from, subFn) {
   const l = listRef(tracks.map(t => t.id), from);
@@ -2379,31 +2386,31 @@ const DEVICE_NAME = (() => {
   const ua = navigator.userAgent;
   if (/iPhone|iPod/.test(ua)) return 'iPhone';
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad';
-  return /Android|Mobi/.test(ua) ? 'điện thoại' : 'máy tính';
+  return /Android|Mobi/.test(ua) ? T('điện thoại') : T('máy tính');
 })();
 const IS_IOS = DEVICE_NAME === 'iPhone' || DEVICE_NAME === 'iPad';
 // Thư viện trống: ai cũng dùng được ngay như khách (nhạc chỉ lưu trong trình duyệt); đăng nhập chỉ dành cho chủ sở hữu.
 function emptyHTML() {
-  const where = IS_IOS ? `trong app Tệp trên ${DEVICE_NAME}` : `trên ${DEVICE_NAME} của bạn`;
-  return `<div class="empty"><div class="big">${ic('note')}</div><h2>Thư viện đang trống</h2>
-    <p>Chọn các file nhạc (MP3, M4A…) ${where}. Nhạc chỉ lưu trong trình duyệt này, không gửi đi đâu.</p>
-    <button class="btn acc" data-act="import">${ic('plus')} Thêm nhạc của bạn</button>
-    ${IS_IOS ? `<p style="margin-top:14px"><button class="btn" data-act="help">${ic('info')} Cách đưa nhạc vào ${DEVICE_NAME}</button></p>` : ''}
-    ${Cloud.ready && !Cloud.loggedIn ? `<p class="owner muted">Chủ sở hữu? <button class="lnk" data-act="cloud">Đăng nhập</button></p>` : ''}</div>`;
+  const where = IS_IOS ? T('trong app Tệp trên {0}', DEVICE_NAME) : T('trên {0} của bạn', DEVICE_NAME);
+  return `<div class="empty"><div class="big">${ic('note')}</div><h2>${T('Thư viện đang trống')}</h2>
+    <p>${T('Chọn các file nhạc (MP3, M4A…) {0}. Nhạc chỉ lưu trong trình duyệt này, không gửi đi đâu.', where)}</p>
+    <button class="btn acc" data-act="import">${T('{0} Thêm nhạc của bạn', ic('plus'))}</button>
+    ${IS_IOS ? `<p style="margin-top:14px"><button class="btn" data-act="help">${T('{0} Cách đưa nhạc vào {1}', ic('info'), DEVICE_NAME)}</button></p>` : ''}
+    ${Cloud.ready && !Cloud.loggedIn ? `<p class="owner muted">${T('Chủ sở hữu?')} <button class="lnk" data-act="cloud">${T('Đăng nhập')}</button></p>` : ''}</div>`;
 }
 function installBanner() {
   const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent);
   if (standalone || !isIOS || localStorage.getItem('gd_hideInstall')) return '';
-  return `<div class="banner"><div><b>Cài app trước khi thêm nhạc:</b> nhấn nút Chia sẻ <b>⬆︎</b> ở thanh Safari → <b>Thêm vào MH chính</b>. Nhạc thêm trong Safari sẽ không có trong app đã cài.</div>
+  return `<div class="banner"><div><b>${T('Cài app trước khi thêm nhạc:')}</b> ${T('nhấn nút Chia sẻ')} <b>⬆︎</b> ${T('ở thanh Safari →')} <b>${T('Thêm vào MH chính')}</b>${T('. Nhạc thêm trong Safari sẽ không có trong app đã cài.')}</div>
     <button class="icbtn x" data-act="hideInstall">${ic('x')}</button></div>`;
 }
 
 function vHome() {
   const list = greetNow(), lang = list[TW.st.i % list.length][0];
-  let html = `<div class="top"><div class="hello"><button class="avbtn mob" data-act="profile" aria-label="Hồ sơ của bạn">${avatarHTML('sm')}</button>
+  let html = `<div class="top"><div class="hello"><button class="avbtn mob" data-act="profile" aria-label="${T('Hồ sơ của bạn')}">${avatarHTML('sm')}</button>
     <h1 id="greet" class="tw" lang="${lang}" aria-label="${esc(list[0][1])}">${esc(TW.text)}</h1></div>
-    <div class="acts mob"><button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>` + installBanner();
+    <div class="acts mob"><button class="icbtn" data-act="import" aria-label="${T('Thêm nhạc')}">${ic('plus')}</button></div></div>` + installBanner();
   if (!S.tracks.length) return html + emptyHTML();
   return html + homeSections();
 }
@@ -2430,37 +2437,37 @@ function typewriter() {
 }
 function homeSections() {
   let html = '';
-  const tiles = [`<button class="tile" data-act="shuffleAll"><div class="cover" style="${grad('all')}">${ic('shuffle')}</div><span>Phát ngẫu nhiên tất cả</span></button>`,
-    `<button class="tile" data-go="liked"><div class="cover" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><span>Bài hát đã thích</span></button>`]
+  const tiles = [`<button class="tile" data-act="shuffleAll"><div class="cover" style="${grad('all')}">${ic('shuffle')}</div><span>${T('Phát ngẫu nhiên tất cả')}</span></button>`,
+    `<button class="tile" data-go="liked"><div class="cover" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><span>${T('Bài hát đã thích')}</span></button>`]
     .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${esc(p.id)}">${playlistCover(p)}<span>${esc(p.name)}</span></button>`));
   html += `<div class="tiles">${tiles.join('')}</div>`;
   html += autoSections();
   const ap = artistPlaylists().slice(0, 12);
-  if (ap.length) html += `<h2>Playlist nghệ sĩ</h2><div class="hscroll">${ap.map(a => artistCard(a)).join('')}</div>`;
+  if (ap.length) html += `<h2>${T('Playlist nghệ sĩ')}</h2><div class="hscroll">${ap.map(a => artistCard(a)).join('')}</div>`;
   const recent = S.tracks.filter(t => t.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 12);
-  if (recent.length) { const l = listRef(recent.map(t => t.id), 'Nghe gần đây');
-    html += `<h2>Nghe gần đây</h2><div class="hscroll">${recent.map((t, i) => cardHTML(t, l, i)).join('')}</div>`; }
+  if (recent.length) { const l = listRef(recent.map(t => t.id), T('Nghe gần đây'));
+    html += `<h2>${T('Nghe gần đây')}</h2><div class="hscroll">${recent.map((t, i) => cardHTML(t, l, i)).join('')}</div>`; }
   const top = S.tracks.filter(t => t.playCount > 1).sort((a, b) => b.playCount - a.playCount).slice(0, 10);
-  if (top.length >= 3) { const l = listRef(top.map(t => t.id), 'Nghe nhiều nhất');
-    html += `<h2>Nghe nhiều nhất</h2><div class="hscroll">${top.map((t, i) => cardHTML(t, l, i)).join('')}</div>`; }
+  if (top.length >= 3) { const l = listRef(top.map(t => t.id), T('Nghe nhiều nhất'));
+    html += `<h2>${T('Nghe nhiều nhất')}</h2><div class="hscroll">${top.map((t, i) => cardHTML(t, l, i)).join('')}</div>`; }
   const added = S.tracks.slice().sort((a, b) => b.addedAt - a.addedAt).slice(0, 8);
-  html += `<h2>Mới thêm</h2>` + rowsHTML(added, 'Mới thêm');
+  html += `<h2>${T('Mới thêm')}</h2>` + rowsHTML(added, T('Mới thêm'));
   return html;
 }
 
 function artistCard(a) {
-  return `<button class="card" data-go="artist:${esc(a.name)}">${artistCover(a, 'md')}<div class="t" style="text-align:center">${esc(a.name)}</div><div class="s" style="text-align:center">${a.ids.length} bài</div></button>`;
+  return `<button class="card" data-go="artist:${esc(a.name)}">${artistCover(a, 'md')}<div class="t" style="text-align:center">${esc(a.name)}</div><div class="s" style="text-align:center">${T('{0} bài', a.ids.length)}</div></button>`;
 }
 function artistRow(a, sub) {
   return `<div class="row" data-go="artist:${esc(a.name)}">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
 function playlistRow(p) {
-  return `<div class="row" data-go="playlist:${esc(p.id)}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">Playlist · ${plTracks(p).length} bài</div></div></div>`;
+  return `<div class="row" data-go="playlist:${esc(p.id)}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`;
 }
 
 function vSearch() {
-  return `<div class="top"><h1>Tìm kiếm</h1></div>
-    <div class="sbox">${ic('search')}<input id="q" type="search" placeholder="Bài hát, nghệ sĩ, album" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>
+  return `<div class="top"><h1>${T('Tìm kiếm')}</h1></div>
+    <div class="sbox">${ic('search')}<input id="q" type="search" placeholder="${T('Bài hát, nghệ sĩ, album')}" value="${esc(S.q)}" autocomplete="off" autocorrect="off" spellcheck="false"></div>
     <div id="sres">${searchResults()}</div>`;
 }
 function searchResults(text = S.q) {
@@ -2468,7 +2475,7 @@ function searchResults(text = S.q) {
   if (!S.tracks.length) return emptyHTML();
   if (!q) {
     const arts = artistsList().filter(a => a.key !== akey(UNKNOWN_ARTIST)).sort((a, b) => b.ids.length - a.ids.length).slice(0, 8);
-    return arts.length ? `<h2>Nghệ sĩ của bạn</h2><div class="grid">${arts.map(artistCard).join('')}</div>` : '';
+    return arts.length ? `<h2>${T('Nghệ sĩ của bạn')}</h2><div class="grid">${arts.map(artistCard).join('')}</div>` : '';
   }
   const words = q.split(/\s+/);
   const match = s => { const n = norm(s); return words.every(w => n.includes(w)); };
@@ -2477,11 +2484,11 @@ function searchResults(text = S.q) {
   const al = albumsList().filter(a => match(a.name + ' ' + a.artist)).slice(0, 6);
   const pl = S.playlists.filter(p => match(p.name)).slice(0, 6);
   let h = '';
-  if (ar.length) h += `<h2>Nghệ sĩ</h2>` + ar.map(a => artistRow(a, `Nghệ sĩ · ${a.ids.length} bài`)).join('');
+  if (ar.length) h += `<h2>${T('Nghệ sĩ')}</h2>` + ar.map(a => artistRow(a, T('Nghệ sĩ · {0} bài', a.ids.length))).join('');
   if (al.length) h += `<h2>Album</h2>` + al.map(a => `<div class="row" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'sm', 'disc', a.name)}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Album · ${esc(a.artist)}</div></div></div>`).join('');
   if (pl.length) h += `<h2>Playlist</h2>` + pl.map(playlistRow).join('');
-  if (tr.length) h += `<h2>Bài hát</h2>` + rowsHTML(tr, 'Kết quả tìm kiếm');
-  return h || `<div class="empty"><h2>Không tìm thấy “${esc(text)}”</h2><p>Thử từ khóa khác, không cần gõ dấu.</p></div>`;
+  if (tr.length) h += `<h2>${T('Bài hát')}</h2>` + rowsHTML(tr, T('Kết quả tìm kiếm'));
+  return h || `<div class="empty"><h2>${T('Không tìm thấy “{0}”', esc(text))}</h2><p>${T('Thử từ khóa khác, không cần gõ dấu.')}</p></div>`;
 }
 
 /* ---------------- nghệ sĩ ----------------
@@ -2532,32 +2539,32 @@ function albumsList() {
 }
 
 function vLibrary() {
-  const cloudBtn = Cloud.ready ? `<button class="icbtn ${Cloud.loggedIn ? 'on' : ''} ${S.syncing ? 'spin' : ''}" data-act="cloud" aria-label="Nhạc từ máy tính">${ic('cloud')}</button>` : '';
-  let h = `<div class="top"><h1>Thư viện</h1><div class="acts">${cloudBtn}
-    <button class="icbtn" data-act="info" aria-label="Thông tin">${ic('info')}</button>
-    <button class="icbtn" data-act="import" aria-label="Thêm nhạc">${ic('plus')}</button></div></div>`;
-  h += `<div class="chips">` + [['songs', 'Bài hát'], ['playlists', 'Playlist'], ['artists', 'Nghệ sĩ'], ['albums', 'Album']]
+  const cloudBtn = Cloud.ready ? `<button class="icbtn ${Cloud.loggedIn ? 'on' : ''} ${S.syncing ? 'spin' : ''}" data-act="cloud" aria-label="${T('Nhạc từ máy tính')}">${ic('cloud')}</button>` : '';
+  let h = `<div class="top"><h1>${T('Thư viện')}</h1><div class="acts">${cloudBtn}
+    <button class="icbtn" data-act="info" aria-label="${T('Thông tin')}">${ic('info')}</button>
+    <button class="icbtn" data-act="import" aria-label="${T('Thêm nhạc')}">${ic('plus')}</button></div></div>`;
+  h += `<div class="chips">` + [['songs', T('Bài hát')], ['playlists', T('Playlist')], ['artists', T('Nghệ sĩ')], ['albums', T('Album')]]
     .map(([k, n]) => `<button class="chip ${S.lib === k ? 'on' : ''}" data-lib="${k}">${n}</button>`).join('') + `</div>`;
   if (!S.tracks.length && S.lib !== 'playlists') return h + emptyHTML();
   if (S.lib === 'songs') {
     const list = S.tracks.slice().sort(S.sort === 'added' ? (a, b) => b.addedAt - a.addedAt : byTitle);
-    h += `<div class="dacts"><div class="l" style="gap:6px"><button class="btn" data-act="sort">${ic('sort')} ${S.sort === 'added' ? 'Mới thêm' : 'A–Z'}</button>
-      <button class="icbtn" data-act="select" aria-label="Chọn nhiều bài">${ic('select')}</button></div>
-      <div class="l"><span class="muted" style="align-self:center;margin-right:8px;font-size:13px">${list.length} bài</span>
-      <button class="playround" data-act="shuffleAll" aria-label="Phát ngẫu nhiên">${ic('shuffle')}</button></div></div>`;
-    h += rowsHTML(list, 'Tất cả bài hát');
+    h += `<div class="dacts"><div class="l" style="gap:6px"><button class="btn" data-act="sort">${ic('sort')} ${S.sort === 'added' ? T('Mới thêm') : 'A–Z'}</button>
+      <button class="icbtn" data-act="select" aria-label="${T('Chọn nhiều bài')}">${ic('select')}</button></div>
+      <div class="l"><span class="muted" style="align-self:center;margin-right:8px;font-size:13px">${T('{0} bài', list.length)}</span>
+      <button class="playround" data-act="shuffleAll" aria-label="${T('Phát ngẫu nhiên')}">${ic('shuffle')}</button></div></div>`;
+    h += rowsHTML(list, T('Tất cả bài hát'));
   } else if (S.lib === 'playlists') {
-    h += `<div class="row" data-act="newPlaylist"><div class="cover sm" style="background:var(--bg3)">${ic('plus')}</div><div class="meta"><div class="t">Tạo playlist</div></div></div>`;
-    h += `<div class="row" data-go="liked"><div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><div class="meta"><div class="t">Bài hát đã thích</div><div class="s">Playlist · ${liked().length} bài</div></div></div>`;
+    h += `<div class="row" data-act="newPlaylist"><div class="cover sm" style="background:var(--bg3)">${ic('plus')}</div><div class="meta"><div class="t">${T('Tạo playlist')}</div></div></div>`;
+    h += `<div class="row" data-go="liked"><div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><div class="meta"><div class="t">${T('Bài hát đã thích')}</div><div class="s">${T('Playlist · {0} bài', liked().length)}</div></div></div>`;
     h += S.playlists.slice().reverse().map(playlistRow).join('');
     const ap = artistPlaylists();
-    if (ap.length) h += `<h2>Playlist nghệ sĩ <small class="muted">· tự động</small></h2>` + ap.map(a => artistRow(a, `Playlist nghệ sĩ · ${a.ids.length} bài`)).join('');
+    if (ap.length) h += `<h2>${T('Playlist nghệ sĩ')} <small class="muted">${T('· tự động')}</small></h2>` + ap.map(a => artistRow(a, T('Playlist nghệ sĩ · {0} bài', a.ids.length))).join('');
   } else if (S.lib === 'artists') {
-    h += artistsList().map(a => artistRow(a, `${a.ids.length} bài`)).join('');
+    h += artistsList().map(a => artistRow(a, T('{0} bài', a.ids.length))).join('');
   } else {
     const al = albumsList();
     h += al.length ? `<div class="grid">${al.map(a => `<button class="card" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'md', 'disc', a.name)}<div class="t">${esc(a.name)}</div><div class="s">${esc(a.artist)}</div></button>`).join('')}</div>`
-      : `<p class="muted">Chưa có album nào. Album được lấy từ thông tin trong file nhạc, hoặc bạn có thể tự điền qua “Sửa thông tin”.</p>`;
+      : `<p class="muted">${T('Chưa có album nào. Album được lấy từ thông tin trong file nhạc, hoặc bạn có thể tự điền qua “Sửa thông tin”.')}</p>`;
   }
   return h;
 }
@@ -2565,21 +2572,21 @@ function vLibrary() {
 function detail(title, sub, coverH, tracks, opts = {}) {
   const l = listRef(tracks.map(t => t.id), title);
   let h = (opts.tint ? `<div class="dbg" data-tint="${esc(opts.tint)}"></div>` : opts.color ? `<div class="dbg on" style="--dc:${opts.color}"></div>` : '') +
-    `<div class="subtop"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button></div>
+    `<div class="subtop"><button class="icbtn" data-act="back" aria-label="${T('Quay lại')}">${ic('back')}</button></div>
     <div class="dhead">${coverH}<h1>${esc(title)}</h1><div class="muted">${esc(sub)}</div></div>
-    <div class="dacts"><div class="l">${opts.menu ? `<button class="icbtn" data-act="${opts.menu}" aria-label="Tùy chọn">${ic('more')}</button>` : ''}
-    ${opts.edit ? `<button class="icbtn" data-act="${opts.edit}" aria-label="Sửa playlist">${ic('edit')}</button>` : ''}
-    ${tracks.length ? `<button class="icbtn" data-act="select" aria-label="Chọn nhiều bài">${ic('select')}</button>` : ''}</div>
-    <div class="l" style="gap:10px">${tracks.length ? `<button class="icbtn" data-playl="${l}" data-shuf="1" aria-label="Phát ngẫu nhiên">${ic('shuffle')}</button>
-    <button class="playround" data-playl="${l}" aria-label="Phát">${ic('play')}</button>` : ''}</div></div>`;
-  if (!tracks.length) h += `<p class="muted" style="text-align:center;padding:30px 10px">${opts.emptyMsg || 'Chưa có bài hát nào.'}</p>`;
+    <div class="dacts"><div class="l">${opts.menu ? `<button class="icbtn" data-act="${opts.menu}" aria-label="${T('Tùy chọn')}">${ic('more')}</button>` : ''}
+    ${opts.edit ? `<button class="icbtn" data-act="${opts.edit}" aria-label="${T('Sửa playlist')}">${ic('edit')}</button>` : ''}
+    ${tracks.length ? `<button class="icbtn" data-act="select" aria-label="${T('Chọn nhiều bài')}">${ic('select')}</button>` : ''}</div>
+    <div class="l" style="gap:10px">${tracks.length ? `<button class="icbtn" data-playl="${l}" data-shuf="1" aria-label="${T('Phát ngẫu nhiên')}">${ic('shuffle')}</button>
+    <button class="playround" data-playl="${l}" aria-label="${T('Phát')}">${ic('play')}</button>` : ''}</div></div>`;
+  if (!tracks.length) h += `<p class="muted" style="text-align:center;padding:30px 10px">${opts.emptyMsg || T('Chưa có bài hát nào.')}</p>`;
   h += tracks.map((t, i) => rowHTML(t, l, i, opts.sub ? opts.sub(t) : null)).join('');
   return h;
 }
 function totalTime(tracks) {
   const s = tracks.reduce((a, t) => a + (t.duration || 0), 0);
   const hh = Math.floor(s / 3600), mm = Math.round((s % 3600) / 60);
-  return hh ? `${hh} giờ ${mm} phút` : `${mm} phút`;
+  return hh ? T('{0} giờ {1} phút', hh, mm) : T('{0} phút', mm);
 }
 
 function vDetail(r) {
@@ -2587,33 +2594,33 @@ function vDetail(r) {
   if (r.v === 'plEdit') return vPlEdit(r);
   if (r.v === 'liked') {
     const tr = liked().sort((a, b) => (b.likedAt || 0) - (a.likedAt || 0) || byTitle(a, b));   // thích gần nhất lên đầu
-    return detail('Bài hát đã thích', `${tr.length} bài · ${totalTime(tr)}`,
+    return detail(T('Bài hát đã thích'), T('{0} bài · {1}', tr.length, totalTime(tr)),
       `<div class="cover lg" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, tr,
-      { emptyMsg: 'Nhấn ♡ ở bài hát bạn thích để lưu vào đây.', color: '#3f2a99' });
+      { emptyMsg: T('Nhấn ♡ ở bài hát bạn thích để lưu vào đây.'), color: '#3f2a99' });
   }
   if (r.v === 'playlist') {
     const p = S.playlists.find(x => x.id === r.a); if (!p) { S.stack.pop(); return vMain(); }
     const tr = plTracks(p);
     S.ctx = { playlist: p };
-    return detail(p.name, `Playlist · ${tr.length} bài · ${totalTime(tr)}`, playlistCover(p, 'lg'), tr,
-      { menu: 'plMenu', edit: tr.length > 1 ? 'plEdit' : '', emptyMsg: 'Nhấn ⋯ ở một bài hát rồi chọn “Thêm vào playlist”.',
+    return detail(p.name, T('Playlist · {0} bài · {1}', tr.length, totalTime(tr)), playlistCover(p, 'lg'), tr,
+      { menu: 'plMenu', edit: tr.length > 1 ? 'plEdit' : '', emptyMsg: T('Nhấn ⋯ ở một bài hát rồi chọn “Thêm vào playlist”.'),
         tint: tintKey(['cu:pl:' + p.id], p.trackIds.slice().reverse()) });
   }
   if (r.v === 'artist') {
     const a = findArtist(r.a), tr = a.ids.map(id => S.byId.get(id)).sort(byTitle);
-    return detail(a.name, `Playlist nghệ sĩ · ${tr.length} bài · ${totalTime(tr)}`, artistCover(a, 'lg'), tr,
+    return detail(a.name, T('Playlist nghệ sĩ · {0} bài · {1}', tr.length, totalTime(tr)), artistCover(a, 'lg'), tr,
       { menu: 'arMenu', sub: t => akey(t.artist) === a.key ? t.album || t.artist : t.artist,
         tint: tintKey(['cu:ar:' + a.key, 'ar:' + a.key], newestFirst(a.ids)) });
   }
   if (r.v === 'station') {
     const st = station(r.a); if (!st) { S.stack.pop(); return vMain(); }
     const tr = st.ids.map(id => S.byId.get(id)).filter(Boolean);
-    return detail(st.title, [st.sub, tr.length + ' bài', totalTime(tr)].filter(Boolean).join(' · '), stationCover(st, 'lg'), tr,
-      { menu: 'stMenu', color: st.c[0], emptyMsg: 'Chưa đủ bài để tạo danh sách này.' });
+    return detail(st.title, [st.sub, tr.length + T(' bài'), totalTime(tr)].filter(Boolean).join(' · '), stationCover(st, 'lg'), tr,
+      { menu: 'stMenu', color: st.c[0], emptyMsg: T('Chưa đủ bài để tạo danh sách này.') });
   }
   if (r.v === 'album') {
     const tr = S.tracks.filter(t => t.album === r.a).sort((a, b) => (a.track || 999) - (b.track || 999) || byTitle(a, b));
-    return detail(r.a, `Album · ${tr[0] ? tr[0].artist : ''} · ${tr.length} bài`, groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr,
+    return detail(r.a, T('Album · {0} · {1} bài', tr[0] ? tr[0].artist : '', tr.length), groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr,
       { tint: tintKey([], tr.map(t => t.id)) });
   }
   return '';
@@ -2622,15 +2629,15 @@ function vDetail(r) {
 function vPlEdit(r) {
   const p = S.playlists.find(x => x.id === r.a); if (!p) { S.stack.pop(); return vMain(); }
   const tr = plTracks(p);
-  return `<div class="subtop edit"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button><b>Sửa playlist</b>
+  return `<div class="subtop edit"><button class="icbtn" data-act="back" aria-label="${T('Quay lại')}">${ic('back')}</button><b>${T('Sửa playlist')}</b>
     <button class="btn acc sm" data-act="back">Xong</button></div>
     <div class="dhead">${playlistCover(p, 'md')}<button class="btn" data-act="plRename">${ic('edit')} ${esc(p.name)}</button>
-    <div class="muted">Giữ ${ic('drag', 'xs')} rồi kéo để đổi thứ tự · nhấn ${ic('minus', 'xs')} để bỏ bài</div></div>
+    <div class="muted">${T('Giữ {0} rồi kéo để đổi thứ tự · nhấn {1} để bỏ bài', ic('drag', 'xs'), ic('minus', 'xs'))}</div></div>
     <div class="sortlist" data-sort="pl">${tr.map(t => `<div class="row edit" data-eid="${esc(t.id)}">
-      <button class="icbtn minus" data-unpl="${esc(t.id)}" aria-label="Bỏ khỏi playlist">${ic('minus')}</button>${coverHTML(t, 'sm')}
+      <button class="icbtn minus" data-unpl="${esc(t.id)}" aria-label="${T('Bỏ khỏi playlist')}">${ic('minus')}</button>${coverHTML(t, 'sm')}
       <div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></div>
-      <span class="handle" aria-label="Kéo để đổi thứ tự">${ic('drag')}</span></div>`).join('')}</div>` +
-    (tr.length ? '' : '<p class="muted" style="text-align:center;padding:30px 10px">Playlist trống.</p>');
+      <span class="handle" aria-label="${T('Kéo để đổi thứ tự')}">${ic('drag')}</span></div>`).join('')}</div>` +
+    (tr.length ? '' : T('<p class="muted" style="text-align:center;padding:30px 10px">Playlist trống.</p>'));
 }
 // Đổi thứ tự các bài có trên máy này; bài chỉ có trên máy khác giữ nguyên vị trí.
 async function reorderPlaylist(p, f, t) {
@@ -2653,45 +2660,45 @@ function vProfile() {
     .map(a => ({ ...a, plays: a.ids.reduce((n, id) => n + (S.byId.get(id).playCount || 0), 0) }))
     .filter(a => a.plays).sort((a, b) => b.plays - a.plays).slice(0, 6);
   const email = Cloud.loggedIn && Cloud.user ? Cloud.user.email : '';
-  let h = `<div class="subtop"><button class="icbtn" data-act="back" aria-label="Quay lại">${ic('back')}</button></div>
-    <div class="dhead"><button class="avbtn big" data-act="avatar" aria-label="Đổi ảnh đại diện">${avatarHTML('lg')}<span class="cam">${ic('image')}</span></button>
-    <h1>${esc(displayName())}</h1><div class="muted">${email ? esc(email) : 'Khách'}</div></div>
-    ${email ? '' : `<p class="guest-note">${ic('info')}<span>Bạn đang dùng như khách — nhạc chỉ lưu trên trình duyệt này.</span></p>`}
-    <div class="stats"><div><b>${S.tracks.length}</b><small>bài hát</small></div><div><b>${S.playlists.length}</b><small>playlist</small></div>
-    <div><b>${liked().length}</b><small>đã thích</small></div><div><b>${plays}</b><small>lượt nghe</small></div></div>`;
+  let h = `<div class="subtop"><button class="icbtn" data-act="back" aria-label="${T('Quay lại')}">${ic('back')}</button></div>
+    <div class="dhead"><button class="avbtn big" data-act="avatar" aria-label="${T('Đổi ảnh đại diện')}">${avatarHTML('lg')}<span class="cam">${ic('image')}</span></button>
+    <h1>${esc(displayName())}</h1><div class="muted">${email ? esc(email) : T('Khách')}</div></div>
+    ${email ? '' : `<p class="guest-note">${ic('info')}<span>${T('Bạn đang dùng như khách — nhạc chỉ lưu trên trình duyệt này.')}</span></p>`}
+    <div class="stats"><div><b>${S.tracks.length}</b><small>${T('bài hát')}</small></div><div><b>${S.playlists.length}</b><small>playlist</small></div>
+    <div><b>${liked().length}</b><small>${T('đã thích')}</small></div><div><b>${plays}</b><small>${T('lượt nghe')}</small></div></div>`;
   h += listenChartHTML();
   h += `<div class="plist">
-    <button class="it" data-act="avatar">${ic('image')}<span>Đổi ảnh đại diện</span></button>
-    ${S.artIds.has('me:avatar') ? `<button class="it" data-act="avatarDel">${ic('trash')}<span>Xóa ảnh đại diện</span></button>` : ''}
-    <button class="it" data-act="rename">${ic('edit')}<span>Đổi tên hiển thị</span></button>
-    ${Cloud.ready ? `<button class="it" data-act="cloud">${ic('cloud')}<span>${Cloud.loggedIn ? 'Nhạc từ máy tính (Supabase)' : 'Chủ sở hữu? Đăng nhập'}</span></button>` : ''}
-    <button class="it" data-act="info">${ic('info')}<span>Thông tin bộ nhớ</span></button>
-    ${Cloud.loggedIn ? `<button class="it danger" data-act="logout">${ic('logout')}<span>Đăng xuất</span></button>
-    <button class="it danger" data-act="logoutAll">${ic('logout')}<span>Đăng xuất khỏi mọi thiết bị</span></button>` : ''}</div>`;
-  if (fav.length) h += `<h2>Nghệ sĩ bạn nghe nhiều</h2><div class="hscroll">${fav.map(a => artistCard({ ...a, ids: a.ids })).join('')}</div>`;
+    <button class="it" data-act="avatar">${ic('image')}<span>${T('Đổi ảnh đại diện')}</span></button>
+    ${S.artIds.has('me:avatar') ? `<button class="it" data-act="avatarDel">${ic('trash')}<span>${T('Xóa ảnh đại diện')}</span></button>` : ''}
+    <button class="it" data-act="rename">${ic('edit')}<span>${T('Đổi tên hiển thị')}</span></button>
+    ${Cloud.ready ? `<button class="it" data-act="cloud">${ic('cloud')}<span>${Cloud.loggedIn ? T('Nhạc từ máy tính (Supabase)') : T('Chủ sở hữu? Đăng nhập')}</span></button>` : ''}
+    <button class="it" data-act="info">${ic('info')}<span>${T('Thông tin bộ nhớ')}</span></button>
+    ${Cloud.loggedIn ? `<button class="it danger" data-act="logout">${ic('logout')}<span>${T('Đăng xuất')}</span></button>
+    <button class="it danger" data-act="logoutAll">${ic('logout')}<span>${T('Đăng xuất khỏi mọi thiết bị')}</span></button>` : ''}</div>`;
+  if (fav.length) h += `<h2>${T('Nghệ sĩ bạn nghe nhiều')}</h2><div class="hscroll">${fav.map(a => artistCard({ ...a, ids: a.ids })).join('')}</div>`;
   return h;
 }
 /* Biểu đồ đường: thời gian nghe theo ngày (Tuần, Tháng) hoặc theo tháng (Năm). Một chuỗi số liệu nên không cần chú thích;
    rê chuột / chạm / phím mũi tên để xem số của từng điểm; có bảng số liệu cho trình đọc màn hình. */
 const LC = { range: 'week', idx: -1, data: null };
-const LC_RANGES = [['week', 'Tuần', '7 ngày qua'], ['month', 'Tháng', '30 ngày qua'], ['year', 'Năm', '12 tháng qua']];
+const LC_RANGES = [['week', T('Tuần'), T('7 ngày qua')], ['month', T('Tháng'), T('30 ngày qua')], ['year', T('Năm'), T('12 tháng qua')]];
 function listenChartHTML() {
   const ser = LC.data = listenSeries(listenAll(), LC.range), total = ser.reduce((a, x) => a + x.secs, 0);
   const from = localStorage.getItem('gd_listen_from'), [, , sub] = LC_RANGES.find(r => r[0] === LC.range);
   const nDev = Object.keys(Listen.others).length;
-  const syncNote = !Cloud.ready ? '' : !Cloud.loggedIn ? 'Chỉ tính trên máy này. Đăng nhập để cộng thời gian nghe từ các máy khác.'
-    : !Cloud.features.listening ? 'Chưa cộng được thời gian nghe từ các máy khác: chạy lại supabase/setup.sql trên Supabase.'
-    : nDev ? `Cộng từ ${nDev + 1} máy của bạn.` : '';
+  const syncNote = !Cloud.ready ? '' : !Cloud.loggedIn ? T('Chỉ tính trên máy này. Đăng nhập để cộng thời gian nghe từ các máy khác.')
+    : !Cloud.features.listening ? T('Chưa cộng được thời gian nghe từ các máy khác: chạy lại supabase/setup.sql trên Supabase.')
+    : nDev ? T('Cộng từ {0} máy của bạn.', nDev + 1) : '';
   const top = ser.reduce((a, x) => x.secs > a.secs ? x : a, ser[0]);
   const fd = from ? from.split('-').reverse().slice(0, 2).map(Number).join('/') : '';
-  return `<section class="lchart" aria-label="Thời gian nghe nhạc">
-    <div class="lc-head"><div><small>Thời gian nghe</small><b>${fmtListen(total)}</b><span class="lc-sub">${sub}</span></div>
-    <div class="seg" role="group" aria-label="Khoảng thời gian">${LC_RANGES.map(([k, n]) =>
+  return `<section class="lchart" aria-label="${T('Thời gian nghe nhạc')}">
+    <div class="lc-head"><div><small>${T('Thời gian nghe')}</small><b>${fmtListen(total)}</b><span class="lc-sub">${sub}</span></div>
+    <div class="seg" role="group" aria-label="${T('Khoảng thời gian')}">${LC_RANGES.map(([k, n]) =>
       `<button data-lr="${k}" class="${LC.range === k ? 'on' : ''}" aria-pressed="${LC.range === k}">${n}</button>`).join('')}</div></div>
-    <div class="lc-plot"><canvas tabindex="0" role="img" aria-label="${esc(`Biểu đồ thời gian nghe ${sub}: tổng ${fmtListen(total)}${top.secs ? `, nhiều nhất ${fmtListen(top.secs)} (${top.full})` : ''}`)}"></canvas><div class="lc-tip" aria-hidden="true"><b></b><span></span></div></div>
-    ${from && ser[0].key < from ? `<p class="lc-note muted">Trước ${fd}: ước tính từ lần nghe gần nhất của mỗi bài. Từ ${fd}: thời gian nghe thật.</p>` : ''}
+    <div class="lc-plot"><canvas tabindex="0" role="img" aria-label="${esc(T('Biểu đồ thời gian nghe {0}: tổng {1}{2}', sub, fmtListen(total), top.secs ? T(', nhiều nhất {0} ({1})', fmtListen(top.secs), top.full) : ''))}"></canvas><div class="lc-tip" aria-hidden="true"><b></b><span></span></div></div>
+    ${from && ser[0].key < from ? `<p class="lc-note muted">${T('Trước {0}: ước tính từ lần nghe gần nhất của mỗi bài. Từ {1}: thời gian nghe thật.', fd, fd)}</p>` : ''}
     ${syncNote ? `<p class="lc-note muted">${esc(syncNote)}</p>` : ''}
-    <details><summary>Xem dạng bảng</summary><table><thead><tr><th>${LC.range === 'year' ? 'Tháng' : 'Ngày'}</th><th>Thời gian nghe</th></tr></thead>
+    <details><summary>${T('Xem dạng bảng')}</summary><table><thead><tr><th>${LC.range === 'year' ? T('Tháng') : T('Ngày')}</th><th>${T('Thời gian nghe')}</th></tr></thead>
     <tbody>${ser.slice().reverse().map(x => `<tr><td>${esc(x.full)}</td><td>${fmtListen(x.secs)}</td></tr>`).join('')}</tbody></table></details></section>`;
 }
 function drawListenChart() {
@@ -2751,7 +2758,34 @@ function drawListenChart() {
 }
 addEventListener('resize', () => drawListenChart());
 
-function vMain() { return S.tab === 'home' ? vHome() : S.tab === 'search' ? vSearch() : vLibrary(); }
+function vMain() { return S.tab === 'home' ? vHome() : S.tab === 'search' ? vSearch() : S.tab === 'settings' ? vSettings() : vLibrary(); }
+
+/* ---------------- Cài đặt: giao diện (theme.js) và ngôn ngữ (i18n.js) ---------------- */
+const THEME_OPTS = [['dark', 'Tối', 'Mặc định'], ['light', 'Sáng', ''], ['pink', 'Hồng', '']];
+function vSettings() {
+  const th = window.THEME || 'dark';
+  return `<div class="top"><h1>${T('Cài đặt')}</h1></div>
+    <h2>${T('Giao diện')}</h2>
+    <div class="themes" role="radiogroup" aria-label="${T('Giao diện')}">${THEME_OPTS.map(([id, name, note]) =>
+      `<button class="thm thm-${id} ${th === id ? 'on' : ''}" data-theme-pick="${id}" role="radio" aria-checked="${th === id}">
+        <span class="thv"><i></i><i></i><i></i></span><b>${T(name)}</b>${note ? `<small>${T(note)}</small>` : ''}</button>`).join('')}</div>
+    <h2>${T('Ngôn ngữ')}</h2>
+    <div class="langs" role="radiogroup" aria-label="${T('Ngôn ngữ')}">${LANGS.map(([id, name]) =>
+      `<button class="it lang ${LANG === id ? 'on' : ''}" data-lang-pick="${id}" role="radio" aria-checked="${LANG === id}" lang="${id}">
+        <span>${esc(name)}</span>${LANG === id ? ic('check') : ''}</button>`).join('')}</div>
+    <p class="muted setnote">${T('Lời chào ở Trang chủ luôn đổi qua nhiều thứ tiếng, không theo cài đặt ngôn ngữ.')}</p>`;
+}
+function pickTheme(id) {
+  applyTheme(id);
+  document.querySelectorAll('[data-theme-pick]').forEach(b => {
+    const on = b.dataset.themePick === id; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+  });
+}
+function pickLang(id) {
+  if (id === LANG) return;
+  try { localStorage.setItem('gd_lang', id); } catch (e) {}
+  location.reload();
+}
 
 function render() {
   S.lists = []; S.ctx = null;
@@ -2788,6 +2822,10 @@ $('#view').addEventListener('click', e => {
   if (act) { doAct(act.dataset.act); return; }
   const lr = e.target.closest('[data-lr]');
   if (lr) { LC.range = lr.dataset.lr; LC.idx = -1; render(); return; }
+  const tp = e.target.closest('[data-theme-pick]');
+  if (tp) { pickTheme(tp.dataset.themePick); return; }
+  const lp = e.target.closest('[data-lang-pick]');
+  if (lp) { pickLang(lp.dataset.langPick); return; }
   const lib = e.target.closest('[data-lib]');
   if (lib) { S.lib = lib.dataset.lib; render(); return; }
   const pl = e.target.closest('[data-playl]');
@@ -2807,7 +2845,7 @@ fileInput.addEventListener('change', () => { const f = fileInput.files; importFi
 function doAct(a) {
   if (a === 'import') fileInput.click();
   else if (a === 'back') back();
-  else if (a === 'shuffleAll') startQueue(S.tracks.map(t => t.id), 0, { shuffle: true, from: 'Tất cả bài hát' });
+  else if (a === 'shuffleAll') startQueue(S.tracks.map(t => t.id), 0, { shuffle: true, from: T('Tất cả bài hát') });
   else if (a === 'sort') { S.sort = S.sort === 'title' ? 'added' : 'title'; saveState(); render(); }
   else if (a === 'newPlaylist') createPlaylist();
   else if (a === 'plMenu') { const p = S.playlists.find(x => x.id === route().a); if (p) playlistMenu(p); }
@@ -2829,25 +2867,25 @@ function doAct(a) {
 }
 
 function showHelp() {
-  openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Cách đưa nhạc vào ${DEVICE_NAME}</div>
-    <p><b>Cách nhanh nhất (đồng bộ từ máy tính):</b> bỏ file nhạc vào thư mục <b>music</b> trên máy tính (chỉ cần đặt tên file là tên bài: nghệ sĩ và ảnh bìa được tự tìm), nháy đúp <b>them_nhac.bat</b>. Trong app: Thư viện → nút ☁ → đăng nhập (chỉ cần một lần). Từ đó, mỗi lần mở app hoặc kéo trang xuống, bài mới sẽ tự hiện. Tải lên xong có thể xóa nhạc trên máy tính; muốn xóa bài thì xóa ngay trong app.</p>
-    <p style="margin-top:14px"><b>Hoặc nhập thủ công:</b></p>
-    <p><b>1. Chép nhạc từ máy tính Windows lên iCloud Drive:</b> vào icloud.com → iCloud Drive (hoặc dùng app iCloud cho Windows) và tải các file MP3/M4A lên một thư mục, ví dụ “Nhac”.</p>
-    <p><b>Cách khác:</b> tải file nhạc trực tiếp bằng Safari trên iPhone (file sẽ nằm trong app Tệp → Tải về), hoặc cắm cáp và dùng iTunes → Chia sẻ tệp.</p>
-    <p><b>2. Trong app này:</b> nhấn <b>+</b> → <b>Duyệt</b> → mở thư mục chứa nhạc → nhấn <b>Chọn</b> ở góc trên → chọn nhiều bài → <b>Mở</b>.</p>
-    <p>Nhạc được sao chép vào app nên nghe được cả khi không có mạng. Hỗ trợ MP3, M4A/AAC, WAV, FLAC, AIFF. Nhạc mua trên Apple Music/iTunes có DRM sẽ không dùng được.</p></div>`);
+  openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">${T('Cách đưa nhạc vào {0}', DEVICE_NAME)}</div>
+    <p><b>${T('Cách nhanh nhất (đồng bộ từ máy tính):')}</b> ${T('bỏ file nhạc vào thư mục')} <b>music</b> ${T('trên máy tính (chỉ cần đặt tên file là tên bài: nghệ sĩ và ảnh bìa được tự tìm), nháy đúp')} <b>them_nhac.bat</b>${T('. Trong app: Thư viện → nút ☁ → đăng nhập (chỉ cần một lần). Từ đó, mỗi lần mở app hoặc kéo trang xuống, bài mới sẽ tự hiện. Tải lên xong có thể xóa nhạc trên máy tính; muốn xóa bài thì xóa ngay trong app.')}</p>
+    <p style="margin-top:14px"><b>${T('Hoặc nhập thủ công:')}</b></p>
+    <p><b>${T('1. Chép nhạc từ máy tính Windows lên iCloud Drive:')}</b> ${T('vào icloud.com → iCloud Drive (hoặc dùng app iCloud cho Windows) và tải các file MP3/M4A lên một thư mục, ví dụ “Nhac”.')}</p>
+    <p><b>${T('Cách khác:')}</b> ${T('tải file nhạc trực tiếp bằng Safari trên iPhone (file sẽ nằm trong app Tệp → Tải về), hoặc cắm cáp và dùng iTunes → Chia sẻ tệp.')}</p>
+    <p><b>${T('2. Trong app này:')}</b> ${T('nhấn')} <b>+</b> → <b>${T('Duyệt')}</b> ${T('→ mở thư mục chứa nhạc → nhấn')} <b>${T('Chọn')}</b> ${T('ở góc trên → chọn nhiều bài →')} <b>${T('Mở')}</b>.</p>
+    <p>${T('Nhạc được sao chép vào app nên nghe được cả khi không có mạng. Hỗ trợ MP3, M4A/AAC, WAV, FLAC, AIFF. Nhạc mua trên Apple Music/iTunes có DRM sẽ không dùng được.')}</p></div>`);
 }
 async function showInfo() {
   let used = '';
   try { if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate();
-    used = `<p>Dung lượng đang dùng: <b>${(e.usage / 1048576).toFixed(0)} MB</b>${e.quota ? ` / khoảng ${(e.quota / 1073741824).toFixed(1)} GB cho phép` : ''}.</p>`; } } catch (e) {}
+    used = `<p>${T('Dung lượng đang dùng:')} <b>${(e.usage / 1048576).toFixed(0)} MB</b>${e.quota ? T(' / khoảng {0} GB cho phép', (e.quota / 1073741824).toFixed(1)) : ''}.</p>`; } } catch (e) {}
   const bytes = S.tracks.reduce((a, t) => a + (t.size || 0), 0);
   const cl = S.tracks.filter(t => t.cloud).length;
-  openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">Giai Điệu</div>
-    <p><b>${S.tracks.length}</b> bài hát · <b>${(bytes / 1048576).toFixed(0)} MB</b> · <b>${S.playlists.length}</b> playlist · tổng ${totalTime(S.tracks)}</p>${used}
-    ${cl ? `<p>${cl} bài đồng bộ từ máy tính qua Supabase (kho riêng tư, chỉ tài khoản của bạn đọc được). Xóa app khỏi màn hình chính thì chỉ mất bản đã tải; đăng nhập lại là có.</p>` : ''}
-    <p>Nhạc thêm bằng nút + chỉ lưu trong trình duyệt trên ${DEVICE_NAME} này, không gửi đi đâu. Xóa dữ liệu trình duyệt${IS_IOS ? ' hoặc xóa app khỏi màn hình chính' : ''} thì nhạc đó cũng bị xóa.</p>
-    ${IS_IOS ? `<button class="it" data-h>${ic('info')}<span>Cách đưa nhạc vào ${DEVICE_NAME}</span></button>` : ''}</div>`);
+  openOverlay(`<div class="sheet"><div class="grab"></div><div class="title">${T('Giai Điệu')}</div>
+    <p><b>${S.tracks.length}</b> ${T('bài hát ·')} <b>${(bytes / 1048576).toFixed(0)} MB</b> · <b>${S.playlists.length}</b> ${T('playlist · tổng {0}', totalTime(S.tracks))}</p>${used}
+    ${cl ? `<p>${T('{0} bài đồng bộ từ máy tính qua Supabase (kho riêng tư, chỉ tài khoản của bạn đọc được). Xóa app khỏi màn hình chính thì chỉ mất bản đã tải; đăng nhập lại là có.', cl)}</p>` : ''}
+    <p>${T('Nhạc thêm bằng nút + chỉ lưu trong trình duyệt trên {0} này, không gửi đi đâu. Xóa dữ liệu trình duyệt{1} thì nhạc đó cũng bị xóa.', DEVICE_NAME, IS_IOS ? T(' hoặc xóa app khỏi màn hình chính') : '')}</p>
+    ${IS_IOS ? `<button class="it" data-h>${ic('info')}<span>${T('Cách đưa nhạc vào {0}', DEVICE_NAME)}</span></button>` : ''}</div>`);
   const h = overlay.querySelector('[data-h]'); if (h) h.onclick = showHelp;
 }
 
@@ -2881,13 +2919,13 @@ function updateSelBar() {
   selBar.classList.toggle('hidden', !on); $('#app').classList.toggle('selecting', on);
   if (!on) return;
   const ids = selIds(), list = ids.map(id => S.byId.get(id)), n = ids.length;
-  $('#selN').textContent = n ? `Đã chọn ${n} bài` : 'Chạm để chọn bài';
+  $('#selN').textContent = n ? T('Đã chọn {0} bài', n) : T('Chạm để chọn bài');
   const r = route(), pl = r.v === 'playlist' && S.playlists.find(x => x.id === r.a);
   const allLiked = n && list.every(t => t.liked), dl = list.filter(t => t.cloud && !S.have.has(t.id)).length;
-  const acts = [['play', 'play', 'Phát'], ['next', 'next1', 'Phát tiếp'], ['queue', 'addq', 'Thêm vào chờ'], ['playlist', 'plus', 'Playlist'],
-    ['like', allLiked ? 'heartf' : 'heart', allLiked ? 'Bỏ thích' : 'Thích']];
-  if (dl) acts.push(['download', 'download', 'Tải về']);
-  if (pl) acts.push(['unpl', 'x', 'Bỏ khỏi playlist']);
+  const acts = [['play', 'play', T('Phát')], ['next', 'next1', T('Phát tiếp')], ['queue', 'addq', T('Thêm vào chờ')], ['playlist', 'plus', 'Playlist'],
+    ['like', allLiked ? 'heartf' : 'heart', allLiked ? T('Bỏ thích') : T('Thích')]];
+  if (dl) acts.push(['download', 'download', T('Tải về')]);
+  if (pl) acts.push(['unpl', 'x', T('Bỏ khỏi playlist')]);
   selBar.querySelector('.sb-acts').innerHTML = acts.map(([k, i, l]) => `<button data-s="${k}" ${n ? '' : 'disabled'}>${ic(i)}<small>${l}</small></button>`).join('');
 }
 selBar.addEventListener('click', async e => {
@@ -2902,24 +2940,24 @@ selBar.addEventListener('click', async e => {
   if (!ids.length) return;
   const r = route(), pl = r.v === 'playlist' && S.playlists.find(x => x.id === r.a);
   exitSelect();
-  if (k === 'play') { S.shuffle = false; startQueue(ids, 0, { from: `${ids.length} bài đã chọn` }); }
+  if (k === 'play') { S.shuffle = false; startQueue(ids, 0, { from: T('{0} bài đã chọn', ids.length) }); }
   else if (k === 'next') playNext(ids);
   else if (k === 'queue') addToQueue(ids);
   else if (k === 'playlist') addToPlaylistSheet(ids);
   else if (k === 'like') {
     const on = !list.every(t => t.liked);
     await setLiked(list, on); updatePlayerUI(); render();
-    toast(on ? `Đã thích ${ids.length} bài` : `Đã bỏ thích ${ids.length} bài`);
-  } else if (k === 'unpl' && pl) { await removeFromPlaylist(pl, ids); toast(`Đã bỏ ${ids.length} bài khỏi playlist`); }
+    toast(on ? T('Đã thích {0} bài', ids.length) : T('Đã bỏ thích {0} bài', ids.length));
+  } else if (k === 'unpl' && pl) { await removeFromPlaylist(pl, ids); toast(T('Đã bỏ {0} bài khỏi playlist', ids.length)); }
   else if (k === 'download') downloadMany(list.filter(t => t.cloud && !S.have.has(t.id)));
 });
 async function downloadMany(list) {
   let ok = 0;
   for (const t of list) {
-    try { await downloadTrack(t, (got, total) => toast(`Đang tải ${ok + 1}/${list.length}: ${t.title}` + (total ? ` ${Math.floor(got / total * 100)}%` : ''), 60000)); ok++; }
+    try { await downloadTrack(t, (got, total) => toast(T('Đang tải {0}/{1}: {2}', ok + 1, list.length, t.title) + (total ? ` ${Math.floor(got / total * 100)}%` : ''), 60000)); ok++; }
     catch (e) { if (e.status === 0) break; }
   }
-  toast(`Đã tải ${ok}/${list.length} bài về máy`, 3000);
+  toast(T('Đã tải {0}/{1} bài về máy', ok, list.length), 3000);
 }
 // Nhấn giữ một bài để bắt đầu chọn (iPhone / Android); chuột phải trên máy tính.
 (() => {
@@ -2962,7 +3000,14 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
   const box = $('#fx'), cv = box.querySelector('canvas'), ctx = cv.getContext && cv.getContext('2d');
   const fine = matchMedia('(hover: hover) and (pointer: fine)');
   const GAP = 26, R = 150;
-  let mode = '', dots = [], W = 0, H = 0, dpr = 1, raf = 0, mx = -1e4, my = -1e4;
+  let mode = '', dots = [], W = 0, H = 0, dpr = 1, raf = 0, mx = -1e4, my = -1e4, C = null;
+  // màu chấm theo giao diện (biến --dot, --dota, --dotglow trong style.css)
+  function colors() {
+    const cs = getComputedStyle(document.documentElement), rgb = v => (cs.getPropertyValue(v).trim() || '255,255,255').split(',').map(Number);
+    return { dot: rgb('--dot'), a: parseFloat(cs.getPropertyValue('--dota')) || 0.14, glow: rgb('--dotglow'),
+      // lõi chấm sáng: giao diện Tối giữ đúng màu xanh nhạt như trước; Sáng / Hồng dùng màu phát sáng đậm hơn
+      core: document.documentElement.dataset.theme ? [rgb('--dotglow'), rgb('--dotglow')] : [[200, 215, 255], [110, 195, 255]] };
+  }
   function sparkles() {
     const n = Math.min(36, Math.round(innerWidth * innerHeight / 15000));
     for (let k = 0; k < n; k++) {
@@ -2983,7 +3028,8 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
   }
   function draw() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = 'rgba(255,255,255,.14)';
+    if (!C) C = colors();
+    ctx.fillStyle = `rgba(${C.dot},${C.a})`;
     const hot = []; let moving = false;
     for (const d of dots) {
       const dx = mx - d.x, dy = my - d.y, far = Math.abs(dx) > R || Math.abs(dy) > R;
@@ -2996,9 +3042,10 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
     }
     for (const d of hot) {
       const x = d.x + d.ox, y = d.y + d.oy;
-      ctx.fillStyle = `rgba(70,150,255,${(d.g * 0.38).toFixed(3)})`;
+      ctx.fillStyle = `rgba(${C.glow},${(d.g * 0.38).toFixed(3)})`;
       ctx.beginPath(); ctx.arc(x, y, 2.5 + d.g * 7, 0, 7); ctx.fill();
-      ctx.fillStyle = `rgba(${Math.round(200 - d.g * 90)},${Math.round(215 - d.g * 20)},255,${(0.3 + d.g * 0.7).toFixed(3)})`;
+      const [[r0, g0, b0], [r1, g1, b1]] = C.core, k = d.g;
+      ctx.fillStyle = `rgba(${Math.round(r0 + (r1 - r0) * k)},${Math.round(g0 + (g1 - g0) * k)},${Math.round(b0 + (b1 - b0) * k)},${(0.3 + d.g * 0.7).toFixed(3)})`;
       ctx.beginPath(); ctx.arc(x, y, 1 + d.g * 2, 0, 7); ctx.fill();
     }
     return moving;
@@ -3028,6 +3075,7 @@ document.querySelectorAll('[data-ic]').forEach(el => { el.innerHTML = ic(el.data
     if (mq.addEventListener) mq.addEventListener('change', f);
   })();
   fine.addEventListener && fine.addEventListener('change', setup);
+  addEventListener('gd-theme', () => { C = null; if (mode === 'dots') draw(); });   // đổi giao diện: vẽ lại bằng màu mới
   setup();
 })();
 
@@ -3044,7 +3092,7 @@ function framedByOtherSite() {
 }
 (async function init() {
   if (framedByOtherSite()) {
-    document.body.innerHTML = '<p style="padding:24px;color:#fff">Giai Điệu không chạy khi bị nhúng vào trang khác. Hãy mở trực tiếp.</p>';
+    document.body.innerHTML = T('<p style="padding:24px;color:#fff">Giai Điệu không chạy khi bị nhúng vào trang khác. Hãy mở trực tiếp.</p>');
     return;
   }
   try {
@@ -3058,7 +3106,7 @@ function framedByOtherSite() {
     loadArtistImgs(); loadArCu(); loadMe(); backfillListen();
   } catch (e) {
     console.error(e); hideSplash();
-    $('#view').innerHTML = `<div class="empty"><h2>Không mở được bộ nhớ</h2><p>Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.</p></div>`;
+    $('#view').innerHTML = `<div class="empty"><h2>${T('Không mở được bộ nhớ')}</h2><p>${T('Hãy tắt chế độ Duyệt web riêng tư rồi mở lại app.')}</p></div>`;
     return;
   }
   restoreState();

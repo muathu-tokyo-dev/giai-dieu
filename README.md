@@ -38,6 +38,7 @@ Web app (PWA) cho iPhone, Android, máy tính · nhạc đồng bộ qua kho ri�
 | 📊 **Thống kê** | Biểu đồ thời gian nghe theo tuần / tháng / năm trong Hồ sơ, cộng từ mọi máy của bạn |
 | 🔈 **Loa / tai nghe** | AirPlay và Bluetooth ngay trong app (Safari) |
 | 🎨 **Đẹp** | Màu theo ảnh bìa, ảnh bìa playlist vẽ theo chủ đề, chấm sáng theo chuột |
+| ⚙️ **Cài đặt** | Giao diện **Tối** (mặc định) · **Sáng** · **Hồng**; ngôn ngữ Tiếng Việt · English · 中文 · 日本語 · 한국어 |
 
 ## 🚀 Bắt đầu
 
@@ -79,6 +80,17 @@ Gửi link cho bạn bè là xong, **không cần tài khoản**:
 > Nhạc của khách mất khi xóa dữ liệu trình duyệt. Trên iPhone nên **Thêm vào MH chính** để Safari không tự dọn.
 
 Người lạ không tự tạo tài khoản được (đã tắt đăng ký ở bước Supabase bên dưới), nên chỉ bạn đăng nhập được.
+
+## ⚙️ Cài đặt
+
+Máy tính: **Cài đặt** ở thanh bên, ngay dưới Thư viện. Điện thoại: tab **Cài đặt** bên phải Thư viện.
+
+| | |
+|---|---|
+| 🎨 **Giao diện** | **Tối** (mặc định), **Sáng**, **Hồng**. Đổi là áp dụng ngay: màu nền, chữ, nền chấm, màu lấy từ ảnh bìa đều chỉnh theo cho dễ nhìn; Hồng dùng phông chữ tròn |
+| 🌐 **Ngôn ngữ** | Tiếng Việt, English, 中文, 日本語, 한국어. Đổi xong app tự tải lại |
+
+Lựa chọn được nhớ trên từng máy. Lời chào ở Trang chủ là "chữ ký" của app: luôn tự gõ lần lượt nhiều thứ tiếng, không theo cài đặt ngôn ngữ (trên điện thoại không có con trỏ `|`).
 
 ## ☁️ Cài Supabase (một lần)
 
@@ -135,6 +147,8 @@ Cập nhật code: tăng `VERSION` trong `sw.js` **và** số `?v=` trong `index
 | File | Việc |
 |---|---|
 | `index.html` · `style.css` | Khung giao diện, CSP |
+| `theme.js` | Giao diện Tối / Sáng / Hồng (nạp sớm để không nháy màu) |
+| `i18n.js` | Ngôn ngữ giao diện: bảng dịch và hàm `T()` |
 | `lib.js` | Đọc thẻ nhạc, tìm kiếm không dấu, thuật toán tâm trạng, lời chào |
 | `cloud.js` | Kết nối Supabase |
 | `app.js` | Giao diện, trình phát, IndexedDB, đồng bộ |

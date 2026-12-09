@@ -599,8 +599,8 @@ function typeStep(list, st) {
 /* ---------------- thời gian nghe theo ngày (biểu đồ ở Hồ sơ) ----------------
    log: { 'YYYY-MM-DD': số giây đã nghe } theo giờ trên máy. */
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-const WEEKDAYS_FULL = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'];
+const WEEKDAYS = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'].map(d => T(d));
+const WEEKDAYS_FULL = ['Chủ nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'].map(d => T(d));
 /* range: 'week' (7 ngày gần nhất), 'month' (30 ngày), 'year' (12 tháng, tính cả tháng này).
    Trả về [{ key, label (nhãn trục ngắn), full (nhãn đầy đủ), secs }] theo thứ tự thời gian. */
 function listenSeries(log, range, now = new Date()) {
@@ -610,7 +610,7 @@ function listenSeries(log, range, now = new Date()) {
     for (const [k, v] of Object.entries(log || {})) if (+v > 0) sums[k.slice(0, 7)] = (sums[k.slice(0, 7)] || 0) + +v;
     for (let i = 11; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1), key = ymd(d).slice(0, 7);
-      out.push({ key, label: 'T' + (d.getMonth() + 1), full: `Tháng ${d.getMonth() + 1}/${d.getFullYear()}`, secs: sums[key] || 0 });
+      out.push({ key, label: T('T{0}', d.getMonth() + 1), full: T('Tháng {0}/{1}', d.getMonth() + 1, d.getFullYear()), secs: sums[key] || 0 });
     }
     return out;
   }
@@ -625,12 +625,12 @@ function listenSeries(log, range, now = new Date()) {
 // "1 giờ 5 phút", "12 phút", "dưới 1 phút"
 function fmtListen(s) {
   const m = Math.round(s / 60), h = Math.floor(m / 60);
-  return m < 1 ? (s > 0 ? 'dưới 1 phút' : '0 phút') : h ? `${h} giờ${m % 60 ? ` ${m % 60} phút` : ''}` : `${m} phút`;
+  return m < 1 ? (s > 0 ? T('dưới 1 phút') : T('{0} phút', 0)) : h ? (m % 60 ? T('{0} giờ {1} phút', h, m % 60) : T('{0} giờ', h)) : T('{0} phút', m);
 }
 // Vạch chia trục dọc "tròn" (phút hoặc giờ) cho giá trị lớn nhất max giây: { step, top, unit, div }
 function niceAxis(maxSecs) {
   const hours = maxSecs >= 2 * 3600, div = hours ? 3600 : 60, v = Math.max(maxSecs / div, hours ? 1 : 5);
   const raw = v / 3, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
   const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
-  return { step, top: Math.ceil(v / step) * step, unit: hours ? 'giờ' : 'phút', div };
+  return { step, top: Math.ceil(v / step) * step, unit: hours ? T('giờ') : T('phút'), div };
 }

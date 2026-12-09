@@ -573,11 +573,11 @@ test('[app] cập nhật app: index.html luôn đi cùng đúng phiên bản app
   const html = await (await fetch('../index.html')).text(), sw = await (await fetch('../sw.js')).text();
   const ver = (sw.match(/const VERSION = (\d+);/) || [])[1];
   ok(ver, 'sw.js thiếu VERSION');
-  for (const f of ['style.css', 'lib.js', 'cloud.js', 'app.js']) {
+  for (const f of ['style.css', 'theme.js', 'i18n.js', 'lib.js', 'cloud.js', 'app.js']) {
     const m = html.match(new RegExp(f.replace('.', '[.]') + '[?]v=([0-9]+)'));
     ok(m, 'index.html phải gọi ' + f + '?v=…'); eq(m[1], ver, f + ': số phiên bản trong index.html khác sw.js');
   }
-  ok(!/(href|src)="(style\.css|lib\.js|cloud\.js|app\.js)"/.test(html), 'còn chỗ gọi file không có số phiên bản');
+  ok(!/(href|src)="(style\.css|theme\.js|i18n\.js|lib\.js|cloud\.js|app\.js)"/.test(html), 'còn chỗ gọi file không có số phiên bản');
   const style = (html.match(/<style data-app>([\s\S]*?)<\/style>/) || [])[1] || '';
   ok(/#splash\{[^}]*animation:splashOut[^}]*\d(\.\d+)?s forwards/.test(style) && style.includes('@keyframes splashOut'),
     'màn hình chờ phải có hẹn giờ tự ẩn ngay trong index.html');
@@ -992,6 +992,68 @@ test('[bảo mật] chỉ nhận cấu hình Supabase an toàn (https, khóa cô
 
 test('[bảo mật] app không chạy khi bị trang khác nhúng vào; trang cùng tên miền thì được', () => {
   eq(w.framedByOtherSite(), false, 'trang test cùng tên miền');
+});
+
+test('[cài đặt] mục Cài đặt ở thanh bên (máy tính) và cạnh Thư viện (điện thoại); đổi giao diện Tối / Sáng / Hồng', async () => {
+  const doc = w.document, root = doc.documentElement;
+  const sn = [...doc.querySelectorAll('.snav [data-tab]')].map(b => b.dataset.tab);
+  eq(sn.join(','), 'home,search,library,settings', 'thanh bên: Cài đặt nằm dưới Thư viện');
+  const tb = [...doc.querySelectorAll('#tabs [data-tab]')].map(b => b.dataset.tab);
+  eq(tb.join(','), 'home,search,library,settings', 'điện thoại: Cài đặt nằm bên phải Thư viện');
+  ok(doc.querySelector('#tabs [data-tab="settings"]').getBoundingClientRect().width > 0, 'tab Cài đặt phải hiện trên điện thoại');
+  ok(!root.dataset.theme, 'mặc định là giao diện Tối (không có data-theme)');
+  const bg = () => w.getComputedStyle(doc.body).backgroundColor;
+  const dark = bg();
+  try {
+    doc.querySelector('#tabs [data-tab="settings"]').click();
+    eq(S().tab, 'settings');
+    ok(view().querySelectorAll('[data-theme-pick]').length === 3 && view().querySelectorAll('[data-lang-pick]').length === 5, 'thiếu lựa chọn giao diện / ngôn ngữ');
+    ok(view().querySelector('[data-theme-pick="dark"]').classList.contains('on'), 'Tối phải đang được chọn');
+    let ev = 0; const onEv = () => ev++; w.addEventListener('gd-theme', onEv);
+    view().querySelector('[data-theme-pick="light"]').click();
+    eq(root.dataset.theme, 'light'); eq(w.localStorage.getItem('gd_theme'), 'light', 'phải nhớ giao diện');
+    ok(bg() !== dark, 'nền phải đổi màu khi sang giao diện Sáng');
+    eq(view().querySelector('[data-theme-pick="light"]').getAttribute('aria-checked'), 'true', 'ô Sáng phải được đánh dấu');
+    const light = bg();
+    view().querySelector('[data-theme-pick="pink"]').click();
+    eq(root.dataset.theme, 'pink'); ok(bg() !== light && bg() !== dark, 'giao diện Hồng có màu nền riêng');
+    ok(/rounded|Nunito|Quicksand|Varela/i.test(w.getComputedStyle(doc.body).fontFamily), 'giao diện Hồng dùng phông chữ tròn');
+    eq(ev, 2, 'mỗi lần đổi phải báo để vẽ lại nền chấm / màu ảnh bìa');
+    w.removeEventListener('gd-theme', onEv);
+    view().querySelector('[data-theme-pick="dark"]').click();
+    ok(!root.dataset.theme && bg() === dark, 'quay lại Tối');
+  } finally { w.applyTheme('dark'); w.setTab('home'); }
+});
+
+test('[cài đặt] đổi ngôn ngữ: giao diện sang tiếng Anh, lời chào ở Trang chủ vẫn giữ kiểu chào nhiều thứ tiếng', async () => {
+  eq(w.T('Thư viện'), 'Thư viện', 'mặc định tiếng Việt');
+  try {
+    w.localStorage.setItem('gd_lang', 'en');
+    await loadApp(true);
+    const doc = w.document;
+    eq(w.eval('LANG'), 'en'); eq(doc.documentElement.lang, 'en');
+    eq(w.T('Thư viện'), 'Library'); eq(w.T('Đã thêm {0} bài', 3), 'Added 3 songs');
+    eq(w.T(' bài'), ' songs', 'giữ khoảng trắng khi ghép câu');
+    eq(doc.querySelector('#tabs [data-tab="library"] small').textContent, 'Library', 'chữ cố định trong index.html phải được dịch');
+    eq(doc.querySelector('#tabs [data-tab="settings"] small').textContent, 'Settings');
+    ok(doc.querySelector('.snav [data-tab="settings"]').textContent.includes('Settings'));
+    w.setTab('home');
+    const g = doc.querySelector('#greet');
+    ok(g, 'Trang chủ phải có lời chào');
+    const all = Object.values(w.eval('GREETINGS')).flat().map(x => x[1]);
+    ok(all.includes(g.getAttribute('aria-label')), 'lời chào phải là câu chào gốc: ' + g.getAttribute('aria-label'));
+    ok(/^Chào buổi/.test(g.getAttribute('aria-label')), 'lời chào không theo cài đặt ngôn ngữ');
+    eq(w.getComputedStyle(g, '::after').display, 'none', 'điện thoại: không hiện con trỏ "|" cạnh lời chào');
+    w.setTab('settings');
+    ok(view().textContent.includes('Theme') && view().textContent.includes('Language'), 'trang Cài đặt phải bằng tiếng Anh');
+    ok(view().querySelector('[data-lang-pick="en"]').classList.contains('on'));
+    w.setTab('library');
+    eq(view().querySelector('h1').textContent, 'Library', 'tiêu đề Thư viện phải bằng tiếng Anh');
+  } finally {
+    w.localStorage.removeItem('gd_lang');
+    await loadApp(true);
+  }
+  eq(w.eval('LANG'), 'vi'); eq(w.document.querySelector('#tabs [data-tab="library"] small').textContent, 'Thư viện');
 });
 
 test('[app] không có lỗi JavaScript nào trong suốt quá trình', () => {

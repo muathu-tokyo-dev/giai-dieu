@@ -62,7 +62,7 @@ const Cloud = (() => {
   }
 
   async function parseError(res) {
-    let msg = res.statusText || 'lỗi ' + res.status, code = '';
+    let msg = res.statusText || T('lỗi {0}', res.status), code = '';
     try {
       const j = await res.json();
       msg = j.msg || j.message || j.error_description || j.error || msg;
@@ -72,14 +72,14 @@ const Cloud = (() => {
   }
 
   async function call(method, path, { body, blob, headers = {}, auth = true, raw = false, retry = true } = {}) {
-    if (!cfg) throw new CloudError(0, 'Chưa cấu hình Supabase');
+    if (!cfg) throw new CloudError(0, T('Chưa cấu hình Supabase'));
     const h = { apikey: cfg.publishableKey, ...headers };
     if (auth) h.Authorization = 'Bearer ' + await accessToken();
     let payload = blob;                                    // blob: gửi nguyên file (tải ảnh lên kho)
     if (body !== undefined) { h['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
     let res;
     try { res = await fetch(cfg.url + path, { method, headers: h, body: payload, cache: 'no-store' }); }
-    catch (e) { throw new CloudError(0, 'Không kết nối được, hãy kiểm tra mạng'); }
+    catch (e) { throw new CloudError(0, T('Không kết nối được, hãy kiểm tra mạng')); }
     if (!res.ok) {
       const err = await parseError(res);
       // Token bị từ chối (hết hạn sớm, đồng hồ máy lệch…): xin token mới rồi thử lại một lần.
@@ -96,7 +96,7 @@ const Cloud = (() => {
   }
 
   async function accessToken() {
-    if (!session) throw new CloudError(401, 'Chưa đăng nhập', 'not_logged_in');
+    if (!session) throw new CloudError(401, T('Chưa đăng nhập'), 'not_logged_in');
     if (Date.now() > session.exp - 60000) await refresh();
     return session.access;
   }
@@ -107,14 +107,14 @@ const Cloud = (() => {
     if (!force && session && Date.now() <= session.exp - 60000) return Promise.resolve();
     refreshing = (async () => {
       try {
-        if (!session) throw new CloudError(401, 'Chưa đăng nhập', 'not_logged_in');
+        if (!session) throw new CloudError(401, T('Chưa đăng nhập'), 'not_logged_in');
         const s = await call('POST', '/auth/v1/token?grant_type=refresh_token',
           { body: { refresh_token: session.refresh }, auth: false });
         setSession(s);
       } catch (e) {
         if (e.status === 400 || e.status === 401 || e.status === 403) {   // phiên đã bị thu hồi / hết hạn hẳn
           setSession(null);
-          throw new CloudError(401, 'Phiên đăng nhập đã hết hạn, hãy đăng nhập lại', 'session_expired');
+          throw new CloudError(401, T('Phiên đăng nhập đã hết hạn, hãy đăng nhập lại'), 'session_expired');
         }
         throw e;   // lỗi mạng: giữ phiên, thử lại sau
       } finally { refreshing = null; }
@@ -126,7 +126,7 @@ const Cloud = (() => {
     try {
       setSession(await call('POST', '/auth/v1/token?grant_type=password', { body: { email, password }, auth: false }));
     } catch (e) {
-      if (e.status === 400 || e.status === 401) throw new CloudError(e.status, 'Sai email hoặc mật khẩu', 'invalid_credentials');
+      if (e.status === 400 || e.status === 401) throw new CloudError(e.status, T('Sai email hoặc mật khẩu'), 'invalid_credentials');
       throw e;
     }
     return session.user;
@@ -265,7 +265,7 @@ const Cloud = (() => {
   async function signUrl(path, expiresIn = 3600) {
     const r = await call('POST', `/storage/v1/object/sign/${cfg.bucket}/${objectPath(path)}`, { body: { expiresIn } });
     const u = r && (r.signedURL || r.signedUrl);
-    if (!u) throw new CloudError(500, 'Không tạo được link phát nhạc');
+    if (!u) throw new CloudError(500, T('Không tạo được link phát nhạc'));
     return /^https?:/.test(u) ? u : cfg.url + '/storage/v1' + (u.startsWith('/') ? u : '/' + u);
   }
 
