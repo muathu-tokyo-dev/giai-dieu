@@ -1034,6 +1034,10 @@ test('[cài đặt] đổi ngôn ngữ: giao diện sang tiếng Anh, lời chà
     eq(w.eval('LANG'), 'en'); eq(doc.documentElement.lang, 'en');
     eq(w.T('Thư viện'), 'Library'); eq(w.T('Đã thêm {0} bài', 3), 'Added 3 songs');
     eq(w.T(' bài'), ' songs', 'giữ khoảng trắng khi ghép câu');
+    const fake = { id: 'x', title: 'Không tên', artist: 'Nghệ sĩ không rõ' };
+    const row = w.eval('rowHTML')(fake, 0, 0);
+    ok(row.includes('Unknown artist') && row.includes('Untitled') && !row.includes('không rõ'), '"Nghệ sĩ không rõ" phải hiện theo ngôn ngữ: ' + row);
+    eq(w.shown('Sơn Tùng M-TP'), 'Sơn Tùng M-TP', 'tên nghệ sĩ thật giữ nguyên');
     eq(doc.querySelector('#tabs [data-tab="library"] small').textContent, 'Library', 'chữ cố định trong index.html phải được dịch');
     eq(doc.querySelector('#tabs [data-tab="settings"] small').textContent, 'Settings');
     ok(doc.querySelector('.snav [data-tab="settings"]').textContent.includes('Settings'));

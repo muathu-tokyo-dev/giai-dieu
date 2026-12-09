@@ -6,6 +6,8 @@
 const $ = (s, r = document) => r.querySelector(s);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/* Tên mặc định lưu trong dữ liệu là tiếng Việt; chỉ dịch lúc hiện ra (dữ liệu và đường dẫn giữ nguyên). */
+function shown(s) { return s === 'Nghệ sĩ không rõ' || s === 'Không tên' ? T(s) : s; }
 const byTitle = (a, b) => norm(a.title).localeCompare(norm(b.title));
 
 /* ---------------- icon ---------------- */
@@ -166,7 +168,7 @@ function sheet(items, head = '') {
   overlay.querySelectorAll('.it').forEach(b => b.onclick = () => { const it = items[+b.dataset.i]; closeOverlay(); it.fn && it.fn(); });
 }
 function trackHead(t) {
-  return `<div class="sh">${coverHTML(t, 'sm')}<div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></div></div>`;
+  return `<div class="sh">${coverHTML(t, 'sm')}<div class="meta"><div class="t">${esc(shown(t.title))}</div><div class="s">${esc(shown(t.artist))}</div></div></div>`;
 }
 // fields: [{name, label, value, type, ac}] -> Promise<obj|null>
 // note: dòng chữ nhỏ dưới tiêu đề; error: dòng báo lỗi (khi mở lại form sau lần nhập sai)
@@ -484,11 +486,11 @@ async function editTrack(id) {
   const t = S.byId.get(id);
   const v = await form(T('Sửa thông tin'), [
     { name: 'title', label: T('Tên bài hát'), value: t.title },
-    { name: 'artist', label: T('Nghệ sĩ'), value: t.artist },
+    { name: 'artist', label: T('Nghệ sĩ'), value: shown(t.artist) },
     { name: 'album', label: 'Album', value: t.album }], T('Lưu'),
     { note: t.cloud ? T('Thay đổi được lưu lên Supabase để mọi máy đều thấy.') : '' });
   if (!v) return;
-  const next = { title: v.title || t.title, artist: v.artist || 'Nghệ sĩ không rõ', album: v.album };
+  const next = { title: v.title || t.title, artist: v.artist && v.artist !== T('Nghệ sĩ không rõ') ? v.artist : 'Nghệ sĩ không rõ', album: v.album };
   if (t.cloud) { // bài từ Supabase: sửa trên máy chủ trước, để lần đồng bộ sau không ghi đè lại
     try { await Cloud.updateTrack(id, { title: next.title, artist: next.artist === 'Nghệ sĩ không rõ' ? '' : next.artist, album: next.album }); }
     catch (e) { toast(T('Không lưu được lên Supabase: ') + e.message, 3500); return; }
@@ -569,7 +571,7 @@ async function deletePlaylist(p) {
 function artistMenu(a) {
   sheet([{ label: T('Radio nghệ sĩ'), icon: 'radio', fn: () => go({ v: 'station', a: 'aradio:' + a.name }) }]
     .concat(coverItems('cu:ar:' + a.key, S.artIds.has('ar:' + a.key) ? T('ảnh nghệ sĩ') : T('ghép 4 bài gần nhất'))),
-    `<div class="sh">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${T('Playlist nghệ sĩ · {0} bài', a.ids.length)}</div></div></div>`);
+    `<div class="sh">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(shown(a.name))}</div><div class="s">${T('Playlist nghệ sĩ · {0} bài', a.ids.length)}</div></div></div>`);
 }
 
 /* ---------------- ảnh bìa tự chọn ---------------- */
@@ -694,7 +696,7 @@ function trackMenu(id, ctx) {
   const arts = artistsOf(t);
   items.push({ label: T('Đến nghệ sĩ'), icon: 'user', fn: () => {
     if (arts.length === 1) { closePlayer(); go({ v: 'artist', a: arts[0] }); return; }
-    sheet(arts.map(n => ({ label: n, icon: 'user', fn: () => { closePlayer(); go({ v: 'artist', a: n }); } })),
+    sheet(arts.map(n => ({ label: shown(n), icon: 'user', fn: () => { closePlayer(); go({ v: 'artist', a: n }); } })),
       T('<div class="title">Chọn nghệ sĩ</div>'));
   } });
   if (t.album) items.push({ label: T('Đến album'), icon: 'disc', fn: () => { closePlayer(); go({ v: 'album', a: t.album }); } });
@@ -1008,7 +1010,7 @@ function station(id) {
     if (t) st = { title: 'Radio: ' + t.title, sub: T('Bài nghe giống “') + t.title + '”', ids: trackRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
   } else if (kind === 'aradio') {
     const a = findArtist(arg);
-    if (a.ids.length) st = { title: 'Radio ' + a.name, sub: a.name + T(' và các bài nghe giống'), ids: artistRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
+    if (a.ids.length) st = { title: 'Radio ' + shown(a.name), sub: shown(a.name) + T(' và các bài nghe giống'), ids: artistRadio(A, arg), icon: 'radio', c: ['#343a40', '#868e96'], short: 'Radio', kind };
   }
   if (st) { st.id = id; A.lists.set(id, st); }
   return st;
@@ -1156,7 +1158,7 @@ async function updateMediaSession() {
   if (cur() !== t) return; // đã chuyển sang bài khác trong lúc chờ
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
-      title: t.title, artist: t.artist, album: t.album || '',
+      title: shown(t.title), artist: shown(t.artist), album: t.album || '',
       artwork: art ? [{ src: art, sizes: '512x512' }] : [{ src: 'icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
     });
   } catch (e) {}
@@ -1294,7 +1296,7 @@ function updatePlayerUI() {
   if (!t) { closePlayer(); return; }
   const playing = !audio.paused && audio.src !== silentUrl;
   $('#miniArt').outerHTML = coverHTML(t, 'sm').replace('class="cover', 'id="miniArt" class="cover');
-  $('#miniTitle').textContent = t.title; $('#miniArtist').textContent = t.artist;
+  $('#miniTitle').textContent = shown(t.title); $('#miniArtist').textContent = shown(t.artist);
   $('#miniPlay').innerHTML = ic(playing ? 'pause' : 'play');
   $('#miniLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#miniLike').classList.toggle('on', !!t.liked);
   $('#plArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="plArt" class="cover');
@@ -1303,11 +1305,11 @@ function updatePlayerUI() {
     $('#npArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="npArt" class="cover');
     const el = $('#npArt'); if (el.dataset.art) fillArt(el);
   }
-  $('#npTitle').textContent = $('#npTopT').textContent = t.title; $('#npArtist').textContent = t.artist;
+  $('#npTitle').textContent = $('#npTopT').textContent = shown(t.title); $('#npArtist').textContent = shown(t.artist);
   $('#npLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#npLike').classList.toggle('on', !!t.liked);
   $('#npLike').setAttribute('aria-label', t.liked ? T('Bỏ thích') : T('Thích (thêm vào Bài hát đã thích)'));
   ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
-  $('#plTitle').textContent = t.title; $('#plArtist').textContent = t.artist;
+  $('#plTitle').textContent = shown(t.title); $('#plArtist').textContent = shown(t.artist);
   $('#plFrom').textContent = playingAuto() ? T('Tự động phát · bài tương tự') : S.from || t.album || T('Thư viện');
   $('#plLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#plLike').classList.toggle('on', !!t.liked);
   $('#bPlay').innerHTML = $('#dPlay').innerHTML = ic(playing ? 'pause' : 'play');
@@ -1396,8 +1398,8 @@ function showQueue() {
   const row = i => {
     const t = S.byId.get(S.queue[i]); if (!t) return '';
     const now = i === S.qi;
-    return `<div class="qrow ${now ? 'now' : ''}" data-qi="${i}">${coverHTML(t, 'sm')}<div class="meta"><div class="t ${now ? 'on' : ''}">${esc(t.title)}</div>` +
-      `<div class="s">${esc(t.artist)}</div></div>${now ? '' : `<button class="icbtn rm" data-rm="${i}" aria-label="${T('Bỏ khỏi danh sách chờ')}">${ic('x')}</button>` +
+    return `<div class="qrow ${now ? 'now' : ''}" data-qi="${i}">${coverHTML(t, 'sm')}<div class="meta"><div class="t ${now ? 'on' : ''}">${esc(shown(t.title))}</div>` +
+      `<div class="s">${esc(shown(t.artist))}</div></div>${now ? '' : `<button class="icbtn rm" data-rm="${i}" aria-label="${T('Bỏ khỏi danh sách chờ')}">${ic('x')}</button>` +
       `<span class="handle" aria-label="${T('Kéo để đổi thứ tự')}">${ic('drag')}</span>`}</div>`;
   };
   const upto = Math.min(S.queue.length, S.qi + 200), manual = [], auto = [];
@@ -2369,7 +2371,7 @@ function rowHTML(t, l, i, sub) {
   const on = cur() && cur().id === t.id ? 'on' : '';
   const sel = S.sel ? (S.sel.ids.has(t.id) ? ' sel' : '') : '';
   return `<div class="row${sel}" data-id="${esc(t.id)}" data-l="${l}" data-i="${i}"><span class="ck">${ic('check')}</span>${coverHTML(t, 'sm')}
-    <div class="meta"><div class="t ${on}">${esc(t.title)}</div><div class="s">${t.cloud ? `<span class="cl ${S.have.has(t.id) ? 'hidden' : ''}" title="${T('Chưa tải về máy')}">${ic('cloud', 'xs')}</span>` : ''}${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : t.artist)}</div></div>
+    <div class="meta"><div class="t ${on}">${esc(shown(t.title))}</div><div class="s">${t.cloud ? `<span class="cl ${S.have.has(t.id) ? 'hidden' : ''}" title="${T('Chưa tải về máy')}">${ic('cloud', 'xs')}</span>` : ''}${t.liked ? '<span style="color:var(--acc)">♥</span> ' : ''}${esc(sub != null ? sub : shown(t.artist))}</div></div>
     <button class="icbtn more" data-more="${esc(t.id)}" aria-label="${T('Tùy chọn')}">${ic('more')}</button></div>`;
 }
 function rowsHTML(tracks, from, subFn) {
@@ -2377,7 +2379,7 @@ function rowsHTML(tracks, from, subFn) {
   return tracks.map((t, i) => rowHTML(t, l, i, subFn ? subFn(t) : null)).join('');
 }
 function cardHTML(t, l, i) {
-  return `<button class="card" data-l="${l}" data-i="${i}">${coverHTML(t, 'md')}<div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></button>`;
+  return `<button class="card" data-l="${l}" data-i="${i}">${coverHTML(t, 'md')}<div class="t">${esc(shown(t.title))}</div><div class="s">${esc(shown(t.artist))}</div></button>`;
 }
 const liked = () => S.tracks.filter(t => t.liked);
 
@@ -2456,10 +2458,10 @@ function homeSections() {
 }
 
 function artistCard(a) {
-  return `<button class="card" data-go="artist:${esc(a.name)}">${artistCover(a, 'md')}<div class="t" style="text-align:center">${esc(a.name)}</div><div class="s" style="text-align:center">${T('{0} bài', a.ids.length)}</div></button>`;
+  return `<button class="card" data-go="artist:${esc(a.name)}">${artistCover(a, 'md')}<div class="t" style="text-align:center">${esc(shown(a.name))}</div><div class="s" style="text-align:center">${T('{0} bài', a.ids.length)}</div></button>`;
 }
 function artistRow(a, sub) {
-  return `<div class="row" data-go="artist:${esc(a.name)}">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">${esc(sub)}</div></div></div>`;
+  return `<div class="row" data-go="artist:${esc(a.name)}">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(shown(a.name))}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
 function playlistRow(p) {
   return `<div class="row" data-go="playlist:${esc(p.id)}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`;
@@ -2563,7 +2565,7 @@ function vLibrary() {
     h += artistsList().map(a => artistRow(a, T('{0} bài', a.ids.length))).join('');
   } else {
     const al = albumsList();
-    h += al.length ? `<div class="grid">${al.map(a => `<button class="card" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'md', 'disc', a.name)}<div class="t">${esc(a.name)}</div><div class="s">${esc(a.artist)}</div></button>`).join('')}</div>`
+    h += al.length ? `<div class="grid">${al.map(a => `<button class="card" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'md', 'disc', a.name)}<div class="t">${esc(a.name)}</div><div class="s">${esc(shown(a.artist))}</div></button>`).join('')}</div>`
       : `<p class="muted">${T('Chưa có album nào. Album được lấy từ thông tin trong file nhạc, hoặc bạn có thể tự điền qua “Sửa thông tin”.')}</p>`;
   }
   return h;
@@ -2608,8 +2610,8 @@ function vDetail(r) {
   }
   if (r.v === 'artist') {
     const a = findArtist(r.a), tr = a.ids.map(id => S.byId.get(id)).sort(byTitle);
-    return detail(a.name, T('Playlist nghệ sĩ · {0} bài · {1}', tr.length, totalTime(tr)), artistCover(a, 'lg'), tr,
-      { menu: 'arMenu', sub: t => akey(t.artist) === a.key ? t.album || t.artist : t.artist,
+    return detail(shown(a.name), T('Playlist nghệ sĩ · {0} bài · {1}', tr.length, totalTime(tr)), artistCover(a, 'lg'), tr,
+      { menu: 'arMenu', sub: t => shown(akey(t.artist) === a.key ? t.album || t.artist : t.artist),
         tint: tintKey(['cu:ar:' + a.key, 'ar:' + a.key], newestFirst(a.ids)) });
   }
   if (r.v === 'station') {
@@ -2620,7 +2622,7 @@ function vDetail(r) {
   }
   if (r.v === 'album') {
     const tr = S.tracks.filter(t => t.album === r.a).sort((a, b) => (a.track || 999) - (b.track || 999) || byTitle(a, b));
-    return detail(r.a, T('Album · {0} · {1} bài', tr[0] ? tr[0].artist : '', tr.length), groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr,
+    return detail(r.a, T('Album · {0} · {1} bài', tr[0] ? shown(tr[0].artist) : '', tr.length), groupCover(tr.map(t => t.id), 'lg', 'disc', r.a), tr,
       { tint: tintKey([], tr.map(t => t.id)) });
   }
   return '';
@@ -2635,7 +2637,7 @@ function vPlEdit(r) {
     <div class="muted">${T('Giữ {0} rồi kéo để đổi thứ tự · nhấn {1} để bỏ bài', ic('drag', 'xs'), ic('minus', 'xs'))}</div></div>
     <div class="sortlist" data-sort="pl">${tr.map(t => `<div class="row edit" data-eid="${esc(t.id)}">
       <button class="icbtn minus" data-unpl="${esc(t.id)}" aria-label="${T('Bỏ khỏi playlist')}">${ic('minus')}</button>${coverHTML(t, 'sm')}
-      <div class="meta"><div class="t">${esc(t.title)}</div><div class="s">${esc(t.artist)}</div></div>
+      <div class="meta"><div class="t">${esc(shown(t.title))}</div><div class="s">${esc(shown(t.artist))}</div></div>
       <span class="handle" aria-label="${T('Kéo để đổi thứ tự')}">${ic('drag')}</span></div>`).join('')}</div>` +
     (tr.length ? '' : T('<p class="muted" style="text-align:center;padding:30px 10px">Playlist trống.</p>'));
 }

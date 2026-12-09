@@ -254,6 +254,8 @@ const I18N = {
   'Bài hát, nghệ sĩ, album': ['Songs, artists, albums', '歌曲、艺人、专辑', '曲、アーティスト、アルバム', '노래, 아티스트, 앨범'],
   'Nghệ sĩ của bạn': ['Your artists', '你的艺人', 'あなたのアーティスト', '내 아티스트'],
   'Bài hát': ['Songs', '歌曲', '曲', '노래'],
+  'Nghệ sĩ không rõ': ['Unknown artist', '未知艺人', '不明なアーティスト', '알 수 없는 아티스트'],
+  'Không tên': ['Untitled', '无标题', 'タイトルなし', '제목 없음'],
   'Playlist': ['Playlists', '歌单', 'プレイリスト', '플레이리스트'],
   'Album': ['Albums', '专辑', 'アルバム', '앨범'],
   'Kết quả tìm kiếm': ['Search results', '搜索结果', '検索結果', '검색 결과'],
