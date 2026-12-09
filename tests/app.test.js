@@ -1038,6 +1038,12 @@ test('[cài đặt] đổi ngôn ngữ: giao diện sang tiếng Anh, lời chà
     const row = w.eval('rowHTML')(fake, 0, 0);
     ok(row.includes('Unknown artist') && row.includes('Untitled') && !row.includes('không rõ'), '"Nghệ sĩ không rõ" phải hiện theo ngôn ngữ: ' + row);
     eq(w.shown('Sơn Tùng M-TP'), 'Sơn Tùng M-TP', 'tên nghệ sĩ thật giữ nguyên');
+    const plName = w.eval('plName'), plStore = w.eval('plStore');
+    eq(plName({ name: 'Playlist của tôi #3' }), 'My Playlist #3', 'tên playlist mặc định phải theo ngôn ngữ');
+    eq(plName({ name: '내 플레이리스트 #2' }), 'My Playlist #2', 'tạo bằng ngôn ngữ khác vẫn đổi theo ngôn ngữ đang chọn');
+    eq(plName({ name: 'Nhạc chill #3' }), 'Nhạc chill #3', 'tên tự đặt giữ nguyên');
+    eq(plStore('My Playlist #4'), 'Playlist của tôi #4', 'tên mặc định lưu ở dạng gốc');
+    eq(plStore('My Playlist #4 hay'), 'My Playlist #4 hay');
     eq(doc.querySelector('#tabs [data-tab="library"] small').textContent, 'Library', 'chữ cố định trong index.html phải được dịch');
     eq(doc.querySelector('#tabs [data-tab="settings"] small').textContent, 'Settings');
     ok(doc.querySelector('.snav [data-tab="settings"]').textContent.includes('Settings'));

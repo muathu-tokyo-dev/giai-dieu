@@ -8,6 +8,13 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 /* Tên mặc định lưu trong dữ liệu là tiếng Việt; chỉ dịch lúc hiện ra (dữ liệu và đường dẫn giữ nguyên). */
 function shown(s) { return s === 'Nghệ sĩ không rõ' || s === 'Không tên' ? T(s) : s; }
+/* Tên playlist mặc định ("Playlist của tôi #3", "My Playlist #3"…) đổi theo ngôn ngữ đang chọn, kể cả khi được tạo
+   bằng ngôn ngữ khác. Lưu luôn ở dạng tiếng Việt; tên tự đặt giữ nguyên. */
+const PL_DEFAULT = new RegExp('^(?:' + ['Playlist của tôi #{0}', ...(I18N['Playlist của tôi #{0}'] || [])]
+  .map(x => x.trim().replace(/[.*+?^$(){}|[\]\\]/g, '\\$&').replace('\\{0\\}', '(\\d+)')).join('|') + ')$');
+function plDefaultNo(name) { const m = PL_DEFAULT.exec(String(name || '').trim()); return m ? m.slice(1).find(Boolean) : null; }
+function plName(p) { const n = plDefaultNo(p.name); return n ? T('Playlist của tôi #{0}', n) : p.name; }
+const plStore = name => { const n = plDefaultNo(name); return n ? 'Playlist của tôi #' + n : name; };
 const byTitle = (a, b) => norm(a.title).localeCompare(norm(b.title));
 
 /* ---------------- icon ---------------- */
@@ -524,20 +531,20 @@ async function createPlaylist(first) {
   const ids = first == null ? [] : [].concat(first);
   const v = await form(T('Tạo playlist'), [{ name: 'name', label: T('Tên playlist'), value: T('Playlist của tôi #{0}', S.playlists.length + 1) }], T('Tạo'));
   if (!v || !v.name) return null;
-  const p = { id: uid(), name: v.name.slice(0, PL_NAME_MAX), trackIds: [...new Set(ids)], createdAt: Date.now(), synced: false, dirty: 0 };
+  const p = { id: uid(), name: plStore(v.name).slice(0, PL_NAME_MAX), trackIds: [...new Set(ids)], createdAt: Date.now(), synced: false, dirty: 0 };
   S.playlists.push(p); await touchPlaylist(p);
-  toast(ids.length ? T('Đã thêm vào “{0}”', p.name) : T('Đã tạo playlist'));
+  toast(ids.length ? T('Đã thêm vào “{0}”', plName(p)) : T('Đã tạo playlist'));
   render(); return p;
 }
 // Thêm một hoặc nhiều bài vào playlist (bỏ qua bài đã có).
 function addToPlaylistSheet(ids) {
   ids = [].concat(ids);
   const items = [{ label: T('Tạo playlist mới'), icon: 'plus', fn: () => createPlaylist(ids) }]
-    .concat(S.playlists.map(p => ({ label: p.name, icon: 'list', fn: async () => {
+    .concat(S.playlists.map(p => ({ label: plName(p), icon: 'list', fn: async () => {
       const add = ids.filter(id => !p.trackIds.includes(id));
       if (!add.length) return toast(ids.length > 1 ? T('Các bài này đã có trong playlist') : T('Bài này đã có trong playlist'));
       p.trackIds.push(...add); await touchPlaylist(p);
-      toast(ids.length > 1 ? T('Đã thêm {0} bài vào “{1}”', add.length, p.name) : T('Đã thêm vào “{0}”', p.name)); render();
+      toast(ids.length > 1 ? T('Đã thêm {0} bài vào “{1}”', add.length, plName(p)) : T('Đã thêm vào “{0}”', plName(p))); render();
     } })));
   sheet(items, T('<div class="title">Thêm vào playlist</div>'));
 }
@@ -554,13 +561,13 @@ async function playlistMenu(p) {
     ...(plTracks(p).length > 1 ? [{ label: T('Sửa playlist (sắp xếp, bỏ bài)'), icon: 'drag', fn: () => go({ v: 'plEdit', a: p.id }) }] : []),
     ...coverItems('cu:pl:' + p.id, T('ghép 4 bài gần nhất')),
     { label: T('Xóa playlist'), icon: 'trash', danger: true, fn: async () => {
-      if (!await confirmBox(T('Xóa playlist?'), T('“{0}” sẽ bị xóa{1}. Các bài hát vẫn còn trong thư viện.', p.name, p.synced ? T(' trên mọi máy') : ''), T('Xóa'))) return;
+      if (!await confirmBox(T('Xóa playlist?'), T('“{0}” sẽ bị xóa{1}. Các bài hát vẫn còn trong thư viện.', plName(p), p.synced ? T(' trên mọi máy') : ''), T('Xóa'))) return;
       await deletePlaylist(p); back(); } },
-  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`);
+  ], `<div class="sh">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(plName(p))}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`);
 }
 async function renamePlaylist(p) {
-  const v = await form(T('Đổi tên playlist'), [{ name: 'name', label: T('Tên mới'), value: p.name }]);
-  if (v && v.name) { p.name = v.name.slice(0, PL_NAME_MAX); await touchPlaylist(p); render(); }
+  const v = await form(T('Đổi tên playlist'), [{ name: 'name', label: T('Tên mới'), value: plName(p) }]);
+  if (v && v.name) { p.name = plStore(v.name).slice(0, PL_NAME_MAX); await touchPlaylist(p); render(); }
 }
 async function deletePlaylist(p) {
   S.playlists = S.playlists.filter(x => x !== p);
@@ -2348,7 +2355,7 @@ function renderSide() {
   const r = route(), here = r.v + (r.a != null ? ':' + r.a : '');
   const item = (go, cover, t, sub) => `<button class="srow${here === go ? ' on' : ''}" data-go="${esc(go)}" title="${esc(t)}">${cover}<div class="meta"><div class="t">${esc(t)}</div><div class="s">${esc(sub)}</div></div></button>`;
   const h = item('liked', `<div class="cover sm" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div>`, T('Bài hát đã thích'), T('Playlist · {0} bài', liked().length))
-    + S.playlists.slice().reverse().map(p => item('playlist:' + p.id, playlistCover(p, 'sm'), p.name, T('Playlist · {0} bài', plTracks(p).length))).join('')
+    + S.playlists.slice().reverse().map(p => item('playlist:' + p.id, playlistCover(p, 'sm'), plName(p), T('Playlist · {0} bài', plTracks(p).length))).join('')
     + artistPlaylists().map(a => item('artist:' + a.name, artistCover(a, 'sm'), a.name, T('Nghệ sĩ · {0} bài', a.ids.length))).join('');
   const box = $('#sideList');
   if (box._h !== h) { box._h = h; box.innerHTML = h; hydrateArt(box); }
@@ -2441,7 +2448,7 @@ function homeSections() {
   let html = '';
   const tiles = [`<button class="tile" data-act="shuffleAll"><div class="cover" style="${grad('all')}">${ic('shuffle')}</div><span>${T('Phát ngẫu nhiên tất cả')}</span></button>`,
     `<button class="tile" data-go="liked"><div class="cover" style="background:linear-gradient(135deg,#5b3cff,#c5b8ff)">${ic('heartf')}</div><span>${T('Bài hát đã thích')}</span></button>`]
-    .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${esc(p.id)}">${playlistCover(p)}<span>${esc(p.name)}</span></button>`));
+    .concat(S.playlists.slice(-4).reverse().map(p => `<button class="tile" data-go="playlist:${esc(p.id)}">${playlistCover(p)}<span>${esc(plName(p))}</span></button>`));
   html += `<div class="tiles">${tiles.join('')}</div>`;
   html += autoSections();
   const ap = artistPlaylists().slice(0, 12);
@@ -2464,7 +2471,7 @@ function artistRow(a, sub) {
   return `<div class="row" data-go="artist:${esc(a.name)}">${artistCover(a, 'sm')}<div class="meta"><div class="t">${esc(shown(a.name))}</div><div class="s">${esc(sub)}</div></div></div>`;
 }
 function playlistRow(p) {
-  return `<div class="row" data-go="playlist:${esc(p.id)}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(p.name)}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`;
+  return `<div class="row" data-go="playlist:${esc(p.id)}">${playlistCover(p, 'sm')}<div class="meta"><div class="t">${esc(plName(p))}</div><div class="s">${T('Playlist · {0} bài', plTracks(p).length)}</div></div></div>`;
 }
 
 function vSearch() {
@@ -2484,7 +2491,7 @@ function searchResults(text = S.q) {
   const tr = S.tracks.filter(t => match(t.title + ' ' + t.artist + ' ' + t.album + ' ' + artistsOf(t).join(' '))).sort(byTitle).slice(0, 60);
   const ar = artistsList().filter(a => match(a.name)).slice(0, 6);
   const al = albumsList().filter(a => match(a.name + ' ' + a.artist)).slice(0, 6);
-  const pl = S.playlists.filter(p => match(p.name)).slice(0, 6);
+  const pl = S.playlists.filter(p => match(p.name + ' ' + plName(p))).slice(0, 6);
   let h = '';
   if (ar.length) h += `<h2>${T('Nghệ sĩ')}</h2>` + ar.map(a => artistRow(a, T('Nghệ sĩ · {0} bài', a.ids.length))).join('');
   if (al.length) h += `<h2>Album</h2>` + al.map(a => `<div class="row" data-go="album:${esc(a.name)}">${groupCover(a.ids, 'sm', 'disc', a.name)}<div class="meta"><div class="t">${esc(a.name)}</div><div class="s">Album · ${esc(a.artist)}</div></div></div>`).join('');
@@ -2604,7 +2611,7 @@ function vDetail(r) {
     const p = S.playlists.find(x => x.id === r.a); if (!p) { S.stack.pop(); return vMain(); }
     const tr = plTracks(p);
     S.ctx = { playlist: p };
-    return detail(p.name, T('Playlist · {0} bài · {1}', tr.length, totalTime(tr)), playlistCover(p, 'lg'), tr,
+    return detail(plName(p), T('Playlist · {0} bài · {1}', tr.length, totalTime(tr)), playlistCover(p, 'lg'), tr,
       { menu: 'plMenu', edit: tr.length > 1 ? 'plEdit' : '', emptyMsg: T('Nhấn ⋯ ở một bài hát rồi chọn “Thêm vào playlist”.'),
         tint: tintKey(['cu:pl:' + p.id], p.trackIds.slice().reverse()) });
   }
@@ -2633,7 +2640,7 @@ function vPlEdit(r) {
   const tr = plTracks(p);
   return `<div class="subtop edit"><button class="icbtn" data-act="back" aria-label="${T('Quay lại')}">${ic('back')}</button><b>${T('Sửa playlist')}</b>
     <button class="btn acc sm" data-act="back">Xong</button></div>
-    <div class="dhead">${playlistCover(p, 'md')}<button class="btn" data-act="plRename">${ic('edit')} ${esc(p.name)}</button>
+    <div class="dhead">${playlistCover(p, 'md')}<button class="btn" data-act="plRename">${ic('edit')} ${esc(plName(p))}</button>
     <div class="muted">${T('Giữ {0} rồi kéo để đổi thứ tự · nhấn {1} để bỏ bài', ic('drag', 'xs'), ic('minus', 'xs'))}</div></div>
     <div class="sortlist" data-sort="pl">${tr.map(t => `<div class="row edit" data-eid="${esc(t.id)}">
       <button class="icbtn minus" data-unpl="${esc(t.id)}" aria-label="${T('Bỏ khỏi playlist')}">${ic('minus')}</button>${coverHTML(t, 'sm')}
