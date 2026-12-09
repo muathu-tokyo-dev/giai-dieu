@@ -159,6 +159,43 @@ test('[app] mở lại app: giữ thư viện và danh sách chờ', async () =>
   ok(!w.document.querySelector('#mini').classList.contains('hidden'), 'mini player phải hiện');
 });
 
+test('[app] điện thoại (iOS): chạm chọn bài là phát luôn, kể cả khi đã vuốt cuộn trang trước đó', async () => {
+  // Giả lập luật của iOS: play() chỉ được phép nếu thẻ <audio> từng được play() NGAY trong lúc người dùng chạm.
+  // Vuốt cuộn trang (touchend không phải thao tác) không mở khóa. Bài được nạp sau await nên play() lúc đó
+  // không còn nằm trong cú chạm.
+  const a = w.document.querySelector('#audio'), P = w.HTMLMediaElement.prototype, orig = P.play;
+  let gesture = false, allowed = false;
+  const calls = [];
+  Object.defineProperty(w.navigator, 'userActivation', { configurable: true, get: () => ({ isActive: gesture, hasBeenActive: true }) });
+  P.play = function () {
+    if (gesture) allowed = true;
+    calls.push({ src: this.src, ok: allowed, gesture });
+    if (!allowed) return Promise.reject(new w.DOMException('chặn', 'NotAllowedError'));
+    return orig.call(this).catch(() => {});
+  };
+  const tap = (el, ev = 'click') => { gesture = ev === 'click'; try { el.dispatchEvent(new w.MouseEvent(ev, { bubbles: true, cancelable: true })); } finally { gesture = false; } };
+  const silent = w.eval('silentUrl');
+  const realPlay = () => calls.filter(c => c.src.startsWith('blob:') && c.src !== silent);
+  try {
+    for (const phase of ['chưa có bài nào được nạp', 'đang dừng ở một bài khác']) {
+      a.pause(); allowed = false; calls.length = 0; w.eval('unlocked = false');
+      S().lib = 'songs'; w.setTab('library'); w.render(); await wait(50);
+      // lần chạm đầu là vuốt cuộn trang: không được "dùng hết" lượt mở khóa
+      tap(view(), 'touchend');
+      const rows = [...view().querySelectorAll('[data-l]')];
+      ok(rows.length >= 2, 'thiếu danh sách bài');
+      const row = rows.find(r => !w.eval('cur')() || r.dataset.id !== w.eval('cur')().id) || rows[0];
+      tap(row);
+      await until(() => realPlay().length, 3000, phase + ': bài không được gọi phát');
+      ok(realPlay().every(c => c.ok), phase + ': iOS chặn phát, phải bấm nút phát: ' + JSON.stringify(calls));
+      ok(calls.some(c => c.gesture), phase + ': không mở khóa ngay trong cú chạm');
+      eq(w.eval('cur')().id, row.dataset.id, phase);
+    }
+  } finally {
+    P.play = orig; delete w.navigator.userActivation; a.pause(); w.setTab('home');
+  }
+});
+
 test('[app] tách tên nhiều nghệ sĩ giống hệt tools/tra_cuu.py', () => {
   const sp = a => w.splitArtists(a).join('|');
   eq(sp('Sān-Z, HOYO-MiX & Jane Huang'), 'Sān-Z|HOYO-MiX|Jane Huang');
@@ -377,30 +414,52 @@ test('[app] hàng cuộn ngang: nút ‹ › khi rê chuột, ẩn ‹ ở đầ
 test('[app] thanh Đang phát bên phải: hiện khi chọn bài, thu gọn thành dải hẹp, mở lại; lời bài hát đã lưu hiện ngay', async () => {
   const t = S().tracks[0];
   w.eval('localStorage.removeItem("gd_npmin"); localStorage.removeItem("gd_npLyr")'); w.setNpMin(false);
-  await w.eval('dbPut')('lyrics', { found: true, at: Date.now(), synced: '[00:00.00]Dòng một\n[00:01.00]Dòng hai', plain: '', instrumental: false }, t.id);
+  await w.eval('dbPut')('lyrics', { found: true, at: Date.now(), synced: '[00:00.00]Dòng một\n[00:01.00]Dòng hai' + Array.from({ length: 40 }, (_, k) => `\n[00:${String(k + 2).padStart(2, '0')}.00]Dòng số ${k + 3}`).join(''), plain: '', instrumental: false }, t.id);
   frame.style.width = '1300px';
   try {
     await until(() => w.innerWidth >= 1250);
     w.startQueue([t.id], 0, { from: 'test' });
     const app = w.document.querySelector('#app'), np = w.document.querySelector('#np');
     ok(app.classList.contains('hasnp'), 'chọn bài phải mở thanh Đang phát');
-    await until(() => np.getBoundingClientRect().width > 250, 2000, 'thanh chưa trượt ra');
+    const shown = () => w.innerWidth - np.getBoundingClientRect().left;  // phần thanh đang nằm trong màn hình
+    await until(() => shown() > 250, 2000, 'thanh chưa trượt ra');
     eq(w.document.querySelector('#npTitle').textContent, t.title);
     eq(w.document.querySelector('#npArtist').textContent, t.artist);
     await until(() => w.document.querySelector('#npLyr .ln'), 3000, 'lời đã lưu trên máy phải hiện ngay');
     ok(w.document.querySelector('#npLyr').textContent.includes('Dòng hai'));
+    // lời chạy theo nhạc: dòng đang hát phải nằm trong ô lời, ngay dưới chữ "Lời bài hát" (không bị cuộn lên quá đầu ô)
+    {
+      const box = w.document.querySelector('#npLyr'), was = [S().needsLoad, S().pendingPos];
+      for (const sec of [30, 12, 38]) {
+        S().needsLoad = true; S().pendingPos = sec + 0.5; w.eval('syncLyrics')(true);
+        const on = box.querySelector('.ln.on'), br = box.getBoundingClientRect(), lr = on && on.getBoundingClientRect();
+        eq(on && on.textContent, `Dòng số ${sec + 1}`, 'dòng đang hát');
+        ok(lr.top >= br.top - 1 && lr.bottom <= br.bottom + 1, `giây ${sec}: dòng đang hát nằm ngoài ô lời (${Math.round(lr.top)}–${Math.round(lr.bottom)} / ${Math.round(br.top)}–${Math.round(br.bottom)})`);
+      }
+      [S().needsLoad, S().pendingPos] = was;
+    }
     ok(getComputedStyle(w.document.querySelector('.np-lyr')).backgroundColor !== 'rgba(0, 0, 0, 0)', 'ô lời phải có màu nền');
     const like = w.document.querySelector('#npLike'), was = !!t.liked;
     like.click(); await until(() => !!S().byId.get(t.id).liked !== was, 2000, 'nút tim chưa đổi bài đã thích');
     like.click(); await until(() => !!S().byId.get(t.id).liked === was);
     w.document.querySelector('#npHide').click();
     ok(app.classList.contains('npmin'), 'nút thu gọn');
-    await until(() => np.getBoundingClientRect().width < 60, 2000, 'chưa thu gọn: ' + np.getBoundingClientRect().width);
+    await until(() => shown() < 60, 2000, 'chưa thu gọn: ' + shown());
     const strip = w.document.querySelector('#npStrip');
     ok(getComputedStyle(strip).display !== 'none', 'thu gọn phải còn dải hẹp');
     eq(w.localStorage.getItem('gd_npmin'), '1');
     strip.click();
-    await until(() => np.getBoundingClientRect().width > 250, 2000, 'bấm dải hẹp phải mở lại');
+    await until(() => shown() > 250, 2000, 'bấm dải hẹp phải mở lại');
+    // thanh nằm đè lên trên (overlay): mở / thu gọn không làm phần giữa co giãn (các ô ở trang chủ không bị xô lệch)
+    const vw = () => w.document.querySelector('#view').getBoundingClientRect().width, w0 = vw();
+    w.document.querySelector('#npHide').click(); await wait(400); eq(vw(), w0, 'thu gọn làm phần giữa đổi bề rộng');
+    np.click(); await until(() => shown() > 250, 2000, 'bấm vào thanh đang thu gọn phải mở lại'); eq(vw(), w0, 'mở thanh làm phần giữa đổi bề rộng');
+    ok(+getComputedStyle(np).zIndex > 0 && np.getBoundingClientRect().left < w.document.querySelector('#view').getBoundingClientRect().right, 'thanh phải nằm đè lên phần giữa');
+    // nút thu gọn ở góc trên bên trái ảnh, nút toàn màn hình ở góc trên bên phải
+    const art = w.document.querySelector('.np-art').getBoundingClientRect(), hb = w.document.querySelector('#npHide').getBoundingClientRect(),
+      fb = w.document.querySelector('#npLyrFull').getBoundingClientRect();
+    ok(hb.left - art.left < 40 && hb.top - art.top < 40, 'nút thu gọn phải ở góc trên bên trái');
+    ok(art.right - fb.right < 40 && fb.top - art.top < 40, 'nút toàn màn hình phải ở góc trên bên phải');
     // bài chưa có lời trên máy: chưa gửi gì tới LRCLIB, chỉ hiện nút "Hiện lời bài hát"
     const t2 = S().tracks.find(x => x.id !== t.id);
     await w.eval('dbDel')('lyrics', t2.id).catch(() => {});

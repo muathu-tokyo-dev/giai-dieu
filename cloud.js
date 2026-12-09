@@ -12,7 +12,8 @@ const Cloud = (() => {
   let cfg = null, session = null, refreshing = null;
   // Tính năng cần bản supabase/setup.sql mới (cột liked, bảng playlists). Chưa chạy lại file đó thì app vẫn chạy,
   // chỉ tạm không đồng bộ bài đã thích / playlist (và nhắc bạn chạy lại).
-  const features = { likes: true, playlists: true, mood: true };   // mood: cột genre, features (playlist theo tâm trạng)
+  // mood: cột genre, features (playlist theo tâm trạng); listening: bảng thời gian nghe (biểu đồ ở Hồ sơ)
+  const features = { likes: true, playlists: true, mood: true, listening: true };
   const missingColumn = e => e.code === '42703' || e.code === 'PGRST204' || /column .*(does not exist|could not find)/i.test(e.message);
   const missingTable = e => e.code === 'PGRST205' || e.code === '42P01' || e.status === 404;
 
@@ -192,6 +193,19 @@ const Cloud = (() => {
     catch (e) { if (missingTable(e)) features.playlists = false; throw e; }
   }
 
+  // Thời gian nghe: mỗi máy một dòng (owner, device), log = { 'YYYY-MM-DD': giây }. Máy nào chỉ ghi dòng của máy đó.
+  async function listListening() {
+    try { const rows = await call('GET', '/rest/v1/listening?select=device,log,updated_at&limit=200'); features.listening = true; return rows; }
+    catch (e) { if (missingTable(e)) features.listening = false; throw e; }
+  }
+  async function saveListening(device, log) {
+    try {
+      await call('POST', '/rest/v1/listening?on_conflict=owner,device', {
+        body: { owner: session.user.id, device, log }, headers: { Prefer: 'resolution=merge-duplicates,return=minimal' } });
+      features.listening = true;
+    } catch (e) { if (missingTable(e)) features.listening = false; throw e; }
+  }
+
   async function updateTrack(id, fields) {
     await call('PATCH', `/rest/v1/tracks?id=eq.${encodeURIComponent(id)}`, { body: fields, headers: { Prefer: 'return=minimal' } });
   }
@@ -297,7 +311,8 @@ const Cloud = (() => {
 
   return {
     init, safeConfig, login, logout, listTracks, updateTrack, deleteTrack, listArtistImages, listArtistCovers, artistCoverPath, artistFromObject, download, CloudError,
-    signUrl, upload, remove, getProfile, updateProfile, setLike, listPlaylists, savePlaylist, deletePlaylist, features,
+    signUrl, upload, remove, getProfile, updateProfile, setLike, listPlaylists, savePlaylist, deletePlaylist,
+    listListening, saveListening, features,
     get ready() { return !!cfg; },
     get user() { return session && session.user; },
     get loggedIn() { return !!session; },

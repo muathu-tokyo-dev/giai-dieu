@@ -634,14 +634,18 @@ class KiemTraSupabaseTest(TempDir):
         self.assertIn('Đọc được danh sách bài của bạn (0 bài)', out)
         self.assertIn('✓ Đã có bảng playlists', out)
         self.assertIn('✓ Người chưa đăng nhập KHÔNG đọc được bảng playlists', out)
+        self.assertIn('✓ Đã có bảng listening', out)
+        self.assertIn('✓ Người chưa đăng nhập KHÔNG đọc được bảng listening', out)
         self.assertIn('✓ Bảng tracks có cột liked', out)
         self.assertIn('✓ Bảng tracks có cột genre, features', out)
 
     def test_chua_chay_lai_setup_sql_moi(self):
         self.fake.has_playlists = False; self.fake.has_like_cols = False; self.fake.has_mood_cols = False
+        self.fake.has_listening = False
         code, out = self.check()
         self.assertEqual(code, 1)
         self.assertIn('✗ Đã có bảng playlists', out)
+        self.assertIn('✗ Đã có bảng listening', out)
         self.assertIn('✗ Bảng tracks có cột liked', out)
         self.assertIn('✗ Bảng tracks có cột genre, features', out)
         self.assertIn('✓ Đọc được danh sách bài của bạn', out, 'bảng tracks cũ vẫn dùng được')
@@ -660,10 +664,12 @@ class KiemTraSupabaseTest(TempDir):
         self.fake.objects[('library', 'u/music/a.mp3')] = (b'x', 'audio/mpeg')
         self.fake.rows.append({'id': '1', 'owner': 'u', 'created_at': 0})
         self.fake.playlists.append({'id': 'p', 'owner': 'u', 'name': 'x', 'track_ids': [], 'cover_path': None, 'created_at': 0, 'updated_at': 0})
+        self.fake.listening.append({'owner': 'u', 'device': 'abcdefgh', 'log': {}, 'updated_at': 0})
         code, out = self.check()
         self.assertEqual(code, 1)
         self.assertIn('✗ Người chưa đăng nhập KHÔNG đọc được bảng tracks', out)
         self.assertIn('✗ Người chưa đăng nhập KHÔNG đọc được bảng playlists', out)
+        self.assertIn('✗ Người chưa đăng nhập KHÔNG đọc được bảng listening', out)
         self.assertIn('✗ Người chưa đăng nhập KHÔNG xem được file', out)
 
     def test_sai_mat_khau_va_khong_co_env(self):
@@ -1084,6 +1090,9 @@ class BaoMatTest(TempDir):
                      'alter table public.playlists enable row level security', 'revoke all on public.playlists from anon',
                      'revoke truncate, references, trigger on public.playlists from authenticated',
                      "starts_with(cover_path, owner::text || '/playlists/')",
+                     'alter table public.listening enable row level security', 'revoke all on public.listening from anon',
+                     'revoke truncate, references, trigger on public.listening from authenticated',
+                     "device ~ '^[0-9a-z]{8,32}$'", "jsonb_typeof(log) = 'object'",
                      'add column if not exists liked boolean', 'add column if not exists features jsonb',
                      "jsonb_typeof(features) = 'object'"):
             if need == "public, file_size_limit":

@@ -34,7 +34,7 @@ Web app (PWA) cho iPhone, Android, máy tính · nhạc đồng bộ qua kho ri�
 | 💜 **Đồng bộ** | Playlist, bài đã thích, ảnh bìa, hồ sơ giữa điện thoại và máy tính |
 | 🖥️ **Máy tính / tablet** | Sidebar thu gọn được, ô tìm kiếm trên cùng (phím `/`), thanh phát có âm lượng, phím cách để phát / dừng |
 | 🎶 **Thanh Đang phát** | Màn hình rộng: ảnh bìa + lời bài hát bên phải, thu gọn thành một dải hẹp |
-| 📊 **Thống kê** | Biểu đồ thời gian nghe theo tuần / tháng / năm trong Hồ sơ |
+| 📊 **Thống kê** | Biểu đồ thời gian nghe theo tuần / tháng / năm trong Hồ sơ, cộng từ mọi máy của bạn |
 | 🔈 **Loa / tai nghe** | AirPlay và Bluetooth ngay trong app (Safari) |
 | 🎨 **Đẹp** | Màu theo ảnh bìa, ảnh bìa playlist vẽ theo chủ đề, chấm sáng theo chuột |
 
@@ -68,6 +68,9 @@ music\ ──▶ them_nhac.bat ──▶ Supabase (riêng tư) ──▶ app
 3. **Authentication → Sign In / Providers** → **tắt** *Allow new users to sign up* và *anonymous sign-ins*
 4. Chép `.env.example` thành `.env`, điền email
 5. Kiểm tra: `py tools/kiem_tra_supabase.py` → mọi dòng phải là ✓
+
+> [!TIP]
+> Cập nhật app mà có tính năng đồng bộ mới (vd. biểu đồ thời gian nghe giữa các máy)? Chạy lại **toàn bộ** `supabase/setup.sql` — an toàn, không mất dữ liệu.
 
 > [!CAUTION]
 > Chỉ dùng **khóa công khai** (publishable) trong `supabase/config.json`. **Không bao giờ** đưa khóa bí mật (`sb_secret_…`, `service_role`) hay file `.env` vào repo.

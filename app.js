@@ -703,21 +703,31 @@ const silentUrl = (() => {
   for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 })();
+// Chỉ coi là "đã mở khóa" khi thẻ <audio> phát được thật (sự kiện playing). Trước đây cái chạm đầu tiên
+// luôn bị dùng hết, kể cả khi đó chỉ là vuốt cuộn trang (iOS không tính là thao tác) → các lần chọn bài sau
+// đó, vì phải chờ đọc dữ liệu bài hát xong mới gọi play(), đều bị iOS chặn: phải bấm nút phát mới chạy.
 let unlocked = false;
-function unlockAudio() {
-  if (unlocked) return; unlocked = true;
-  if (audio.getAttribute('src')) return;
+audio.addEventListener('playing', () => { unlocked = true; });
+// Gọi ĐỒNG BỘ ngay trong lúc người dùng chạm (trước mọi await). replace: được thay bài đang dừng bằng
+// đoạn im lặng (dùng khi sắp nạp bài mới).
+function primeAudio(replace) {
+  if (unlocked) return;
+  const ua = navigator.userActivation;
+  if (ua && !ua.isActive) return;
+  const real = audio.getAttribute('src') && audio.src !== silentUrl;
+  if (real ? !replace || !audio.paused : !audio.paused) return;
   audio.src = silentUrl;
   const p = audio.play();
   if (p) p.then(() => { if (audio.src === silentUrl) audio.pause(); }).catch(() => {});
 }
-document.addEventListener('touchend', unlockAudio, true);
-document.addEventListener('click', unlockAudio, true);
+const unlockAudio = () => primeAudio(false);
+['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, unlockAudio, true));
 
 let loadSeq = 0;
 async function loadTrack(autoplay, startAt = 0) {
   const t = cur(); if (!t) return;
   const seq = ++loadSeq;
+  if (autoplay) primeAudio(true);
   let blob = await dbGet('blobs', t.id);
   if (!blob && t.cloud) {
     // Bài từ Supabase chưa có trên máy: phát NGAY bằng link tạm (nghe trực tuyến, trình duyệt chỉ tải phần
@@ -1273,10 +1283,9 @@ function updatePlayerUI() {
   if (npShown !== t.id) {                                   // thanh Đang phát: chỉ vẽ lại ảnh khi đổi bài
     npShown = t.id;
     $('#npArt').outerHTML = coverHTML(t, 'xl').replace('class="cover', 'id="npArt" class="cover');
-    $('#npPeekArt').outerHTML = coverHTML(t, 'sm').replace('class="cover', 'id="npPeekArt" class="cover');
-    ['#npArt', '#npPeekArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
+    const el = $('#npArt'); if (el.dataset.art) fillArt(el);
   }
-  $('#npTitle').textContent = $('#npPeekT').textContent = t.title; $('#npArtist').textContent = t.artist;
+  $('#npTitle').textContent = t.title; $('#npArtist').textContent = t.artist;
   $('#npLike').innerHTML = ic(t.liked ? 'heartf' : 'heart'); $('#npLike').classList.toggle('on', !!t.liked);
   $('#npLike').setAttribute('aria-label', t.liked ? 'Bỏ thích' : 'Thích (thêm vào Bài hát đã thích)');
   ['#miniArt', '#plArt'].forEach(s => { const el = $(s); if (el.dataset.art) fillArt(el); });
@@ -1306,7 +1315,11 @@ function setNpMin(on) {
   if (!on) { ensureLyrics(); setTimeout(() => syncLyrics(true), 280); }
 }
 $('#npHide').onclick = () => setNpMin(true);
-$('#npStrip').onclick = () => setNpMin(false);
+// Đang thu gọn: rê chuột thì thanh hé ra (CSS), bấm vào bất kỳ đâu trên thanh để mở hẳn.
+$('#np').addEventListener('click', e => {
+  if (!$('#app').classList.contains('npmin')) return;
+  e.preventDefault(); e.stopPropagation(); setNpMin(false);
+}, true);
 $('#npLike').onclick = () => cur() && toggleLike(cur().id);
 $('#npLyrFull').onclick = () => { if (!cur()) return; openPlayer(); if (!Lyrics.open) toggleLyrics(true); };
 $('#app').classList.toggle('npmin', localStorage.getItem('gd_npmin') === '1');
@@ -1591,7 +1604,9 @@ function syncLyrics(jump) {
     box.querySelectorAll('.ln').forEach((el, k) => { el.classList.toggle('on', k === i); el.classList.toggle('past', k < i); });
     if (!lyrShown(box) || (!jump && Date.now() < Lyrics.holdUntil)) continue;
     const el = box.querySelector(`.ln[data-li="${Math.max(0, i)}"]`);
-    if (el) box.scrollTo({ top: Math.max(0, el.offsetTop - box.clientHeight * 0.33), behavior: jump || Math.abs(i - prevI) > 3 ? 'auto' : 'smooth' });
+    // vị trí dòng tính trong chính ô lời (không dùng offsetTop: ô lời ở thanh bên phải nằm dưới ảnh bìa, offsetTop cộng cả ảnh)
+    const y = el && el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    if (el) box.scrollTo({ top: Math.max(0, y - box.clientHeight * 0.35), behavior: jump || Math.abs(i - prevI) > 3 ? 'auto' : 'smooth' });
   }
 }
 function lyricsLoop() {
@@ -1622,13 +1637,74 @@ lyrBoxes().forEach(box => {
 /* ---------------- thời gian nghe theo ngày (biểu đồ ở Hồ sơ) ----------------
    Cộng dồn số giây nhạc thật sự phát (không tính lúc tua, tạm dừng) vào từng ngày, lưu trên máy (gd_listen).
    Lần đầu có tính năng này: ước tính các ngày trước từ lần nghe gần nhất của mỗi bài (gd_listen_from = ngày bắt đầu ghi). */
-const Listen = { log: {}, last: null, dirty: 0 };
+/* Đồng bộ giữa các máy (bảng listening trên Supabase): mỗi máy có một mã ngẫu nhiên (gd_dev) và chỉ ghi dòng của chính nó,
+   nên các máy không ghi đè số liệu của nhau. Số liệu của các máy khác (gd_listen_others) được lấy về khi đồng bộ;
+   biểu đồ cộng tất cả lại. Gửi lên khi đồng bộ, khi rời app và mỗi 10 phút lúc đang nghe. */
+const Listen = { log: {}, others: {}, last: null, dirty: 0, ver: 0, pushedAt: 0 };
+const LOG_DAY = /^\d{4}-\d{2}-\d{2}$/, DEV_ID = /^[0-9a-z]{8,32}$/;
+function cleanLog(o) {                                     // chỉ nhận { 'YYYY-MM-DD': số giây hợp lý }, tối đa 1000 ngày
+  const out = {};
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
+  for (const k of Object.keys(o).filter(k => LOG_DAY.test(k)).sort().slice(-1000)) {
+    const v = +o[k]; if (isFinite(v) && v > 0) out[k] = Math.min(86400, Math.round(v));
+  }
+  return out;
+}
 try { Listen.log = JSON.parse(localStorage.getItem('gd_listen') || '{}') || {}; } catch (e) { Listen.log = {}; }
+// số liệu có từ trước khi có đồng bộ (chưa từng gửi): đánh dấu để lần đăng nhập tới gửi lên
+if (localStorage.getItem('gd_listen_dirty') === null && Object.keys(Listen.log).length) try { localStorage.setItem('gd_listen_dirty', '1'); } catch (e) {}
+try { const o = JSON.parse(localStorage.getItem('gd_listen_others') || '{}') || {};
+  for (const d of Object.keys(o)) if (DEV_ID.test(d)) Listen.others[d] = cleanLog(o[d]); } catch (e) {}
+const DEVICE = (() => {
+  let d = localStorage.getItem('gd_dev');
+  if (!DEV_ID.test(d || '')) {
+    d = Array.from(crypto.getRandomValues(new Uint8Array(14)), b => (b % 36).toString(36)).join('');
+    try { localStorage.setItem('gd_dev', d); } catch (e) {}
+  }
+  return d;
+})();
+function listenAll() {                                     // máy này + các máy khác của tài khoản
+  const all = { ...Listen.log };
+  for (const log of Object.values(Listen.others)) for (const [k, v] of Object.entries(log)) all[k] = (all[k] || 0) + v;
+  return all;
+}
 function saveListen() {
   const cut = ymd(new Date(Date.now() - 800 * DAY));
   for (const k of Object.keys(Listen.log)) if (k < cut || !(Listen.log[k] > 0)) delete Listen.log[k];
-  try { localStorage.setItem('gd_listen', JSON.stringify(Listen.log)); } catch (e) {}
-  Listen.dirty = 0;
+  try { localStorage.setItem('gd_listen', JSON.stringify(Listen.log)); localStorage.setItem('gd_listen_dirty', '1'); } catch (e) {}
+  Listen.dirty = 0; Listen.ver++;
+  if (Cloud.loggedIn && Date.now() - Listen.pushedAt > 10 * 60000) pushListening().catch(() => {});
+}
+async function pushListening() {
+  if (!Cloud.ready || !Cloud.loggedIn || localStorage.getItem('gd_listen_dirty') !== '1') return;
+  const ver = Listen.ver; Listen.pushedAt = Date.now();
+  try { await Cloud.saveListening(DEVICE, cleanLog(Listen.log)); }
+  catch (e) {
+    if (!Cloud.features.listening) return;                 // chưa chạy lại setup.sql: giữ trên máy, lần sau gửi
+    if (e.status === 0 || e.status === 401) throw e;
+    console.warn('saveListening', e); return;
+  }
+  if (Listen.ver === ver) localStorage.setItem('gd_listen_dirty', '0');
+}
+// Lấy số liệu của các máy khác. Trả về true nếu có thay đổi.
+async function pullListening() {
+  let rows;
+  try { rows = await Cloud.listListening(); }
+  catch (e) { if (!Cloud.features.listening) return false; throw e; }
+  const others = {};
+  for (const r of Array.isArray(rows) ? rows : []) {
+    if (!r || typeof r.device !== 'string' || !DEV_ID.test(r.device) || r.device === DEVICE) continue;
+    const log = cleanLog(r.log); if (Object.keys(log).length) others[r.device] = log;
+  }
+  const changed = JSON.stringify(others) !== JSON.stringify(Listen.others);
+  Listen.others = others;
+  try { localStorage.setItem('gd_listen_others', JSON.stringify(others)); } catch (e) {}
+  return changed;
+}
+// đăng xuất: bỏ số liệu của các máy khác; số của máy này giữ lại và gửi lên tài khoản đăng nhập lần sau
+function forgetListenOthers() {
+  Listen.others = {}; localStorage.removeItem('gd_listen_others');
+  if (Object.keys(Listen.log).length) try { localStorage.setItem('gd_listen_dirty', '1'); } catch (e) {}
 }
 function countListen() {
   const ct = audio.currentTime;
@@ -1640,7 +1716,11 @@ function countListen() {
 }
 ['seeking', 'pause', 'emptied', 'loadstart'].forEach(ev => audio.addEventListener(ev, () => { Listen.last = null; }));
 addEventListener('pagehide', () => { if (Listen.dirty) saveListen(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden && Listen.dirty) saveListen(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  if (Listen.dirty) saveListen();
+  if (Cloud.loggedIn && Date.now() - Listen.pushedAt > 60000) pushListening().catch(() => {});   // rời app: gửi số liệu mới
+});
 function backfillListen() {
   if (localStorage.getItem('gd_listen_from')) return;
   for (const t of S.tracks) if (t.lastPlayed && t.duration) {
@@ -1898,6 +1978,7 @@ async function doPush() {
   await pushLikes();
   await pushPlaylists();
   await pushArtistCovers();
+  await pushListening();
 }
 // Supabase chưa chạy setup.sql mới (chưa có cột liked / bảng playlists): giữ thay đổi trên máy, lần đồng bộ sau gửi lại.
 async function pushLikes() {
@@ -2058,6 +2139,7 @@ async function syncCloud({ quiet = false } = {}) {
       for (const t of S.tracks.filter(x => x.cloud && !seen.has(x.id))) { await removeLocal(t.id); res.removed++; }
       if (res.removed) saveState();
       if (await pullPlaylists()) res.playlists = true;
+      await pullListening();
       render(); updatePlayerUI();
       await fetchCovers(covers);
       await syncArtistImages();
@@ -2138,6 +2220,7 @@ async function logout(everywhere = false) {
   for (const t of S.tracks.filter(x => x.cloud)) await removeLocal(t.id, false, true);
   await clearArtistImages();
   await forgetArtistCovers();
+  forgetListenOthers();
   if (S.me.got) await clearCover('me:avatar', true);         // ảnh đại diện của tài khoản: không giữ sau khi đăng xuất
   S.me = { name: '', avatar: '', got: '' }; localStorage.removeItem('gd_me');
   lastSync = 0; localStorage.removeItem('gd_lastSync');
@@ -2152,7 +2235,8 @@ function cloudMenu() {
   const old = !Cloud.features.likes || !Cloud.features.playlists;
   const head = `<div class="title">Nhạc từ máy tính</div><p class="muted" style="padding:0 4px 8px">${esc(Cloud.user.email || '')}<br>
     ${cl.length} bài · ${cl.length - missing.length} bài đã tải về máy · đồng bộ lần cuối: ${when}</p>` +
-    (old ? `<p class="warn">Playlist và bài đã thích chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.</p>` : '');
+    (old ? `<p class="warn">Playlist và bài đã thích chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.</p>`
+      : !Cloud.features.listening ? `<p class="warn">Biểu đồ thời gian nghe chưa đồng bộ giữa các máy: hãy chạy lại file supabase/setup.sql trong SQL Editor của Supabase.</p>` : '');
   const items = [{ label: S.syncing ? 'Đang đồng bộ…' : 'Đồng bộ ngay', icon: 'sync', fn: () => syncCloud() }];
   if (dlAll) items.push({ label: 'Dừng tải', icon: 'x', fn: downloadAll });
   else if (missing.length) items.push({ label: `Tải tất cả để nghe offline (${missing.length} bài, ${mb.toFixed(0)} MB)`, icon: 'download', fn: downloadAll });
@@ -2565,11 +2649,15 @@ function vProfile() {
 }
 /* Biểu đồ đường: thời gian nghe theo ngày (Tuần, Tháng) hoặc theo tháng (Năm). Một chuỗi số liệu nên không cần chú thích;
    rê chuột / chạm / phím mũi tên để xem số của từng điểm; có bảng số liệu cho trình đọc màn hình. */
-const LC = { range: 'week', idx: -1 };
+const LC = { range: 'week', idx: -1, data: null };
 const LC_RANGES = [['week', 'Tuần', '7 ngày qua'], ['month', 'Tháng', '30 ngày qua'], ['year', 'Năm', '12 tháng qua']];
 function listenChartHTML() {
-  const ser = listenSeries(Listen.log, LC.range), total = ser.reduce((a, x) => a + x.secs, 0);
+  const ser = LC.data = listenSeries(listenAll(), LC.range), total = ser.reduce((a, x) => a + x.secs, 0);
   const from = localStorage.getItem('gd_listen_from'), [, , sub] = LC_RANGES.find(r => r[0] === LC.range);
+  const nDev = Object.keys(Listen.others).length;
+  const syncNote = !Cloud.ready ? '' : !Cloud.loggedIn ? 'Chỉ tính trên máy này. Đăng nhập để cộng thời gian nghe từ các máy khác.'
+    : !Cloud.features.listening ? 'Chưa cộng được thời gian nghe từ các máy khác: chạy lại supabase/setup.sql trên Supabase.'
+    : nDev ? `Cộng từ ${nDev + 1} máy của bạn.` : '';
   const top = ser.reduce((a, x) => x.secs > a.secs ? x : a, ser[0]);
   const fd = from ? from.split('-').reverse().slice(0, 2).map(Number).join('/') : '';
   return `<section class="lchart" aria-label="Thời gian nghe nhạc">
@@ -2577,14 +2665,15 @@ function listenChartHTML() {
     <div class="seg" role="group" aria-label="Khoảng thời gian">${LC_RANGES.map(([k, n]) =>
       `<button data-lr="${k}" class="${LC.range === k ? 'on' : ''}" aria-pressed="${LC.range === k}">${n}</button>`).join('')}</div></div>
     <div class="lc-plot"><canvas tabindex="0" role="img" aria-label="${esc(`Biểu đồ thời gian nghe ${sub}: tổng ${fmtListen(total)}${top.secs ? `, nhiều nhất ${fmtListen(top.secs)} (${top.full})` : ''}`)}"></canvas><div class="lc-tip" aria-hidden="true"><b></b><span></span></div></div>
-    ${from && ser[0].key < from ? `<p class="lc-note muted">Trước ${fd}: ước tính từ lần nghe gần nhất của mỗi bài. Từ ${fd}: thời gian nghe thật trên máy này.</p>` : ''}
+    ${from && ser[0].key < from ? `<p class="lc-note muted">Trước ${fd}: ước tính từ lần nghe gần nhất của mỗi bài. Từ ${fd}: thời gian nghe thật.</p>` : ''}
+    ${syncNote ? `<p class="lc-note muted">${esc(syncNote)}</p>` : ''}
     <details><summary>Xem dạng bảng</summary><table><thead><tr><th>${LC.range === 'year' ? 'Tháng' : 'Ngày'}</th><th>Thời gian nghe</th></tr></thead>
     <tbody>${ser.slice().reverse().map(x => `<tr><td>${esc(x.full)}</td><td>${fmtListen(x.secs)}</td></tr>`).join('')}</tbody></table></details></section>`;
 }
 function drawListenChart() {
   const cv = document.querySelector('#view .lc-plot canvas'); if (!cv) return;
   const W = cv.clientWidth, H = cv.clientHeight; if (!W || !H) return;
-  const ser = listenSeries(Listen.log, LC.range), n = ser.length, dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const ser = LC.data || listenSeries(listenAll(), LC.range), n = ser.length, dpr = Math.min(window.devicePixelRatio || 1, 3);
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d'); if (!g) return;
   g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
@@ -2624,7 +2713,7 @@ function drawListenChart() {
   } else { dot(n - 1); tip.classList.remove('on'); }
   if (!cv._wired) {
     cv._wired = true;
-    const pick = e => { const r = cv.getBoundingClientRect(), nn = listenSeries(Listen.log, LC.range).length;
+    const pick = e => { const r = cv.getBoundingClientRect(), nn = (LC.data || []).length || 1;
       LC.idx = Math.max(0, Math.min(nn - 1, Math.round((e.clientX - r.left - L) / Math.max(1, r.width - L - R) * (nn - 1)))); drawListenChart(); };
     cv.addEventListener('pointermove', pick); cv.addEventListener('pointerdown', pick);
     cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { LC.idx = -1; drawListenChart(); } });

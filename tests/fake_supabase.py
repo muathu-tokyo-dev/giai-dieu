@@ -86,6 +86,7 @@ class FakeSupabase:
         self.refresh = {}          # refresh token -> uid
         self.rows = []
         self.playlists = []
+        self.listening = []        # thời gian nghe: một dòng cho mỗi (tài khoản, máy)
         self.objects = {}          # (bucket, path) -> (bytes, mime)
         self.log = []              # (method, path) của mọi yêu cầu
         self.signed = {}           # token -> (đường dẫn file, hết hạn lúc)
@@ -100,6 +101,7 @@ class FakeSupabase:
         self.fail_sign = False     # không tạo được link tạm (app phải tải cả bài như cũ)
         self.has_like_cols = True  # False: project chưa chạy lại setup.sql mới (chưa có cột liked)
         self.has_playlists = True  # False: chưa có bảng playlists
+        self.has_listening = True  # False: chưa có bảng listening (chưa chạy lại setup.sql)
         self.has_mood_cols = True  # False: chưa có cột genre / features
         self.lyrics = []           # kết quả trả về cho /lrclib/api/search (giả lập lrclib.net)
         self.lyrics_fail = False
@@ -170,6 +172,33 @@ class FakeSupabase:
         return 405, {'message': 'method not allowed'}
 
     # ---------------------------------------------------------------
+    def _listening(self, method, q, headers, data, uid):
+        if not self.has_listening:
+            return 404, {'code': 'PGRST205', 'message': "Could not find the table 'public.listening' in the schema cache"}
+        if not uid and not self.anon_can_read:
+            return 401, {'code': '42501', 'message': 'permission denied for table listening'}
+        mine = [r for r in self.listening if r['owner'] == uid or (not uid and self.anon_can_read)]
+        if method == 'GET':
+            cols = q.get('select', ['*'])[0].split(',')
+            lim = int(q.get('limit', [10 ** 9])[0])
+            return 200, [{c: r[c] for c in (['owner', 'device', 'log', 'updated_at'] if cols == ['*'] else cols)} for r in mine[:lim]]
+        if method == 'POST':
+            if data.get('owner', uid) != uid:
+                return 403, {'code': '42501', 'message': 'new row violates row-level security policy for table "listening"'}
+            dev, log = data.get('device'), data.get('log')
+            if not (isinstance(dev, str) and re.fullmatch(r'[0-9a-z]{8,32}', dev) and isinstance(log, dict) and len(json.dumps(log)) <= 65536):
+                return 400, {'code': '23514', 'message': 'new row for relation "listening" violates check constraint "listening_hop_le"'}
+            old = next((r for r in mine if r['device'] == dev), None)
+            if old and 'merge-duplicates' not in headers.get('Prefer', ''):
+                return 409, {'code': '23505', 'message': 'duplicate key value violates unique constraint "listening_pkey"'}
+            if old:
+                old.update(log=log, updated_at=now_iso())
+            else:
+                self.listening.append({'owner': uid, 'device': dev, 'log': log, 'updated_at': now_iso()})
+            return 201, None
+        return 405, {'message': 'method not allowed'}
+
+    # ---------------------------------------------------------------
     def _session(self, uid):
         tok, ref = uuid.uuid4().hex, uuid.uuid4().hex
         self.tokens[tok] = (uid, time.time() + self.token_ttl)
@@ -230,6 +259,11 @@ class FakeSupabase:
         if path == '/__control/delete_playlist':
             self.playlists = [p for p in self.playlists if p['id'] != data['id']]
             return 200, {}
+        if path == '/__control/put_listening':         # máy khác của cùng tài khoản gửi thời gian nghe
+            uid = self.users[data['email']]['id']
+            self.listening = [r for r in self.listening if not (r['owner'] == uid and r['device'] == data['device'])]
+            self.listening.append({'owner': uid, 'device': data['device'], 'log': data['log'], 'updated_at': now_iso()})
+            return 200, {}
         if path == '/__control/set':
             for k, v in data.items():
                 setattr(self, k, v)
@@ -237,6 +271,7 @@ class FakeSupabase:
         if path == '/__control/state':
             rows = [{k: r[k] for k in COLUMNS} for r in self.rows]
             return 200, {'rows': rows, 'objects': [k[1] for k in self.objects], 'playlists': [dict(p) for p in self.playlists],
+                         'listening': [dict(r) for r in self.listening],
                          'log': [f'{m} {p}' for m, p in self.log if not p.startswith('/__control')]}
         return 404, {'message': 'unknown control'}
 
@@ -292,6 +327,8 @@ class FakeSupabase:
 
         if u.path == '/rest/v1/playlists':
             return self._playlists(method, q, headers, data, uid)
+        if u.path == '/rest/v1/listening':
+            return self._listening(method, q, headers, data, uid)
 
         if u.path == '/rest/v1/tracks':
             if not self.has_table:

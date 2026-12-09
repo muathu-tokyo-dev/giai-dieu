@@ -557,6 +557,64 @@ test('[đồng bộ] Supabase chưa chạy lại setup.sql mới: vẫn đồng 
   } finally { await ctl('set', { has_like_cols: true, has_playlists: true }); }
 });
 
+test('[đồng bộ] thời gian nghe: máy này gửi số của mình, biểu đồ cộng thêm số của các máy khác; dữ liệu lạ thì bỏ qua', async () => {
+  const L = w.eval('Listen'), dev = w.eval('DEVICE'), ymd = w.eval('ymd'), today = ymd(new Date());
+  const yest = ymd(new Date(Date.now() - 86400000));
+  ok(/^[0-9a-z]{14}$/.test(dev), 'mã máy: ' + dev);
+  L.log = { [today]: 600, [yest]: 120 }; L.pushedAt = Date.now(); w.eval('saveListen')();
+  eq(w.localStorage.getItem('gd_listen_dirty'), '1');
+  // máy khác (cùng tài khoản) đã gửi số của nó; thêm vài dòng lạ không được tính
+  await ctl('put_listening', { email: C.email, device: 'maykhac12345', log: { [today]: 300, '2020-01-01': 50 } });
+  await ctl('put_listening', { email: C.email, device: 'XSS<b>', log: { [today]: 99999 } });
+  await ctl('put_listening', { email: C.email, device: 'maylo999999', log: { [today]: 'nhiều', 'hôm qua': 5, [yest]: 1e9 } });
+  await ctl('put_listening', { email: C.email, device: dev, log: { [today]: 1 } });   // dòng cũ của chính máy này: không cộng 2 lần
+  await w.syncCloud({ quiet: true });
+  const mine = (await fakeState()).listening.find(r => r.device === dev);
+  ok(mine, 'máy này chưa gửi thời gian nghe');
+  eq(mine.log[today], 600); eq(mine.log[yest], 120);
+  eq(w.localStorage.getItem('gd_listen_dirty'), '0', 'gửi xong phải bỏ cờ chưa gửi');
+  eq(Object.keys(L.others).sort().join(), 'maykhac12345,maylo999999', 'các máy khác');
+  eq(L.others.maylo999999[yest], 86400, 'số giây quá lớn phải bị chặn ở 1 ngày');
+  ok(!('hôm qua' in L.others.maylo999999) && !(today in L.others.maylo999999), 'phải bỏ ngày / số lạ');
+  const all = w.eval('listenAll')();
+  eq(all[today], 900, 'hôm nay = máy này + máy khác'); eq(all['2020-01-01'], 50);
+  ok(JSON.parse(w.localStorage.getItem('gd_listen_others')).maykhac12345, 'phải lưu để xem offline');
+  // hồ sơ: biểu đồ cộng cả hai máy
+  w.eval('LC').range = 'week'; w.go({ v: 'profile' });
+  const note = await until(() => view().querySelector('.lchart'), 2000, 'thiếu biểu đồ');
+  ok(note.textContent.includes('Cộng từ 3 máy'), 'chưa ghi chú số máy: ' + note.textContent);
+  const wk = w.eval('LC').data.find(x => x.key === today);
+  eq(wk.secs, 900, 'điểm hôm nay trên biểu đồ');
+  w.back();
+  // máy kia nghe thêm: lần đồng bộ sau máy này thấy
+  await ctl('put_listening', { email: C.email, device: 'maykhac12345', log: { [today]: 900 } });
+  await w.syncCloud({ quiet: true });
+  eq(w.eval('listenAll')()[today], 1500);
+});
+
+test('[đồng bộ] thời gian nghe khi Supabase chưa có bảng listening: vẫn đồng bộ, nhắc chạy lại setup.sql, có bảng thì gửi bù', async () => {
+  const L = w.eval('Listen'), dev = w.eval('DEVICE'), today = w.eval('ymd')(new Date());
+  await ctl('set', { has_listening: false });
+  try {
+    L.log[today] = 700; L.pushedAt = Date.now(); w.eval('saveListen')();
+    ok(await w.syncCloud({ quiet: true }), 'đồng bộ bài hát phải vẫn chạy');
+    eq(w.eval('Cloud.features.listening'), false);
+    eq(w.localStorage.getItem('gd_listen_dirty'), '1', 'phải giữ số chưa gửi');
+    ok(Object.keys(L.others).length, 'không được xóa số của máy khác đã lưu');
+    w.go({ v: 'profile' });
+    ok(view().querySelector('.lchart').textContent.includes('setup.sql'), 'không nhắc chạy lại setup.sql');
+    w.back();
+    w.cloudMenu();
+    ok([...w.document.querySelectorAll('#overlay .warn')].some(x => x.textContent.includes('setup.sql')), 'menu ☁ không nhắc chạy lại setup.sql');
+    w.closeOverlay();
+    await ctl('set', { has_listening: true });
+    await w.syncCloud({ quiet: true });
+    eq(w.eval('Cloud.features.listening'), true);
+    eq((await fakeState()).listening.find(r => r.device === dev).log[today], 700, 'chưa gửi bù');
+    eq(w.localStorage.getItem('gd_listen_dirty'), '0');
+  } finally { await ctl('set', { has_listening: true }); }
+});
+
 test('[đồng bộ] đăng xuất: playlist của tài khoản rời máy (playlist chưa gửi được thì giữ); đăng nhập lại là có', async () => {
   await w.syncCloud({ quiet: true });
   // Một playlist sửa lúc mất mạng (chưa gửi được), có bài từ máy tính
@@ -571,6 +629,9 @@ test('[đồng bộ] đăng xuất: playlist của tài khoản rời máy (play
     const lo = w.logout(); await confirmNext(); await lo;
   } finally { await ctl('set', { fail_all: false }); }
   eq(w.eval('Cloud.loggedIn'), false);
+  eq(Object.keys(w.eval('Listen').others).length, 0, 'thời gian nghe của các máy khác phải rời máy khi đăng xuất');
+  eq(w.localStorage.getItem('gd_listen_others'), null);
+  ok(Object.keys(w.eval('Listen').log).length, 'giữ thời gian nghe của chính máy này');
   ok(S().playlists.includes(kept) && kept.dirty, 'playlist có thay đổi chưa gửi bị mất khi đăng xuất');
   eq(kept.trackIds.join(), [ids.A, ids.C].join(), 'playlist giữ lại bị mất bài từ máy tính');
   ok(!S().playlists.some(p => p !== kept && synced.includes(p.id)), 'còn playlist của tài khoản sau khi đăng xuất');

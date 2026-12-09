@@ -149,6 +149,47 @@ create policy "playlists: chủ sở hữu xóa" on public.playlists
   for delete to authenticated using (owner = (select auth.uid()));
 
 ------------------------------------------------------------------------------
+-- 2c. Thời gian nghe theo ngày (biểu đồ ở Hồ sơ), đồng bộ giữa các máy
+--     Mỗi máy một dòng: device = mã ngẫu nhiên của máy, log = { "YYYY-MM-DD": số giây đã nghe }.
+--     Mỗi máy chỉ ghi dòng của mình (không ghi đè lẫn nhau); biểu đồ cộng tất cả các máy lại.
+------------------------------------------------------------------------------
+create table if not exists public.listening (
+  owner       uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  device      text not null,
+  log         jsonb not null default '{}'::jsonb,
+  updated_at  timestamptz not null default now(),
+  primary key (owner, device),
+  constraint listening_hop_le check (
+        device ~ '^[0-9a-z]{8,32}$'
+    and jsonb_typeof(log) = 'object'
+    and pg_column_size(log) <= 65536
+  )
+);
+
+drop trigger if exists listening_touch on public.listening;
+create trigger listening_touch before update on public.listening
+  for each row execute function public.tracks_touch();
+
+alter table public.listening enable row level security;
+revoke all on public.listening from anon;
+grant select, insert, update, delete on public.listening to authenticated;
+revoke truncate, references, trigger on public.listening from authenticated;
+
+drop policy if exists "listening: chủ sở hữu đọc" on public.listening;
+drop policy if exists "listening: chủ sở hữu thêm" on public.listening;
+drop policy if exists "listening: chủ sở hữu sửa" on public.listening;
+drop policy if exists "listening: chủ sở hữu xóa" on public.listening;
+
+create policy "listening: chủ sở hữu đọc" on public.listening
+  for select to authenticated using (owner = (select auth.uid()));
+create policy "listening: chủ sở hữu thêm" on public.listening
+  for insert to authenticated with check (owner = (select auth.uid()));
+create policy "listening: chủ sở hữu sửa" on public.listening
+  for update to authenticated using (owner = (select auth.uid())) with check (owner = (select auth.uid()));
+create policy "listening: chủ sở hữu xóa" on public.listening
+  for delete to authenticated using (owner = (select auth.uid()));
+
+------------------------------------------------------------------------------
 -- 3. Kho file "library" (RIÊNG TƯ) cho nhạc và ảnh bìa
 --    Mỗi file nằm trong thư mục mang mã tài khoản: <owner>/music/…, <owner>/covers/…
 ------------------------------------------------------------------------------
